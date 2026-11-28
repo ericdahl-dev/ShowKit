@@ -187,8 +187,14 @@ struct TelemetryFailureTests {
     @Test("Each area has a fixed name")
     func areas() {
         #expect(TelemetryFailure.Area.allCases.map(\.rawValue) == [
-            "drive_write", "repair", "move_to_drive", "delete_show",
+            "drive_write", "repair", "move_to_drive", "delete_show", "test",
         ])
+    }
+
+    @Test("The test failure from Settings has a fixed summary")
+    func testFailure() {
+        #expect(TelemetryFailure.test.area == .test)
+        #expect(TelemetryFailure.test.summary == "test: TestError ShowRecorder.Telemetry 1")
     }
 }
 
