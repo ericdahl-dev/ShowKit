@@ -85,6 +85,8 @@ public struct TelemetryFailure: Equatable, Sendable {
         case repair
         case moveToDrive = "move_to_drive"
         case deleteShow = "delete_show"
+        /// Settings › Send test error (Debug and TestFlight only): proves a report reaches GlitchTip (#1026).
+        case test
     }
 
     public let area: Area
@@ -98,6 +100,16 @@ public struct TelemetryFailure: Equatable, Sendable {
         errorType = String(describing: type(of: error))
         domain = nsError.domain
         code = nsError.code
+    }
+
+    /// The failure Settings › Send test error sends: nothing went wrong, it only checks the path to GlitchTip.
+    public static var test: TelemetryFailure { TelemetryFailure(area: .test, error: TestError()) }
+
+    /// What `test` carries, so the report reads "test: TestError ShowRecorder.Telemetry 1".
+    public struct TestError: Error, CustomNSError {
+        public static var errorDomain: String { "ShowRecorder.Telemetry" }
+        public var errorCode: Int { 1 }
+        public init() {}
     }
 
     /// One line for the issue title, e.g. "drive_write: CocoaError NSCocoaErrorDomain 640".
