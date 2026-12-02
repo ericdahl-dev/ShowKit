@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# A pull request's newer push cancels its older run; every push to main runs to the end, so a release tag always
+# sits on a commit with a finished run.
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    name: Package tests (${{ matrix.configuration }})
+    # Standard GitHub-hosted runner: free for public repositories. Never -large/-xlarge (always billed).
+    # macOS, not Linux: Destinations uses security-scoped bookmarks, which only Apple's Foundation has.
+    runs-on: macos-26
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # The apps ship Release builds, so the tests run optimized too (ShowRecorder #505: `swift test -c release`
+        # keeps @testable imports, `swift build -c release --build-tests` doesn't).
+        configuration: [debug, release]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show toolchain
+        run: |
+          xcodebuild -version
+          swift --version
+
+      # Until the shared modules move in (#3) the repo holds no package, and there is nothing to test.
+      - name: Package tests
+        run: |
+          if [ ! -f Package.swift ]; then
+            echo "No Package.swift yet: nothing to test (the code moves in with #3)."
+            exit 0
+          fi
+          swift test -c ${{ matrix.configuration }}
