@@ -1,0 +1,12 @@
+# Coverage on Codecov: reported on every pull request, informational for now. ShowRecorder's rule (Kit coverage may
+# not drop by more than 0.5%, new lines at least 80% covered) can be switched on here once the move (#3) has landed.
+coverage:
+  status:
+    project:
+      default:
+        informational: true
+    patch:
+      default:
+        informational: true
+comment:
+  layout: "diff, files"
