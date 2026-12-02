@@ -2,7 +2,7 @@ import Foundation
 import MixerLink
 import Testing
 
-/// The X32 scene the Mixer Link test bench ships (`tools/mixer-sim/scenes/x32-band.json`), loaded into the fake X32,
+/// The X32 scene the Mixer Link test bench ships (`tools/mixer-sim/scenes/x32-band.json` in ShowRecorder, copied into `Scenes/`), loaded into the fake X32,
 /// so the driver is checked against the same band the simulator answers with. This checks how the Swift side reads
 /// the scene file, not what the Python simulator sends.
 @Suite("mixer-sim scene: X32 band")
