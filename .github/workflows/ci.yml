@@ -42,4 +42,21 @@ jobs:
             echo "No Package.swift yet: nothing to test (the code moves in with #3)."
             exit 0
           fi
-          swift test -c ${{ matrix.configuration }}
+          if [ "${{ matrix.configuration }}" = debug ]; then
+            swift test --enable-code-coverage
+            # Coverage of the modules (not the tests or dependencies), as lcov for Codecov.
+            bin=$(swift build --show-bin-path)
+            xcrun llvm-cov export -format=lcov "$bin/ShowKitPackageTests.xctest/Contents/MacOS/ShowKitPackageTests" \
+              -instr-profile "$bin/codecov/default.profdata" -ignore-filename-regex='(/Tests/|/\.build/)' > coverage.lcov
+          else
+            swift test -c ${{ matrix.configuration }}
+          fi
+
+      # Report only: an upload problem never fails CI, and codecov.yml keeps the statuses informational.
+      - name: Upload coverage to Codecov
+        if: matrix.configuration == 'debug' && hashFiles('coverage.lcov') != ''
+        uses: codecov/codecov-action@v5
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: coverage.lcov
+          fail_ci_if_error: false
