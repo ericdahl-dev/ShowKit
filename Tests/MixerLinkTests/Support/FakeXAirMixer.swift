@@ -320,6 +320,10 @@ final class FakeXAirMixer: Sendable {
                     // unless a test sets them.
                     return OSCMessage(query.address, [.int(0)])
                 case let p where p.count == 4 && p[0] == "rtn" && p[1] == "aux" && state.hasAuxReturn:
+                    // The X-Air's aux return switches to USB like a channel (SoundcheckPlayer #8).
+                    if p[2] == "preamp", p[3] == "rtnsw", state.inputSourceField == "insrc" {
+                        return OSCMessage(query.address, [.int(state.auxReturn.usbReturn)])
+                    }
                     guard state.answersMixState || p[2] == "config" else { return nil }
                     return Self.answer(query.address, section: p[2], field: p[3], channel: state.auxReturn, inputSourceField: nil)
                 default:
