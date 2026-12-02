@@ -1,7 +1,7 @@
 import Foundation
 import OSC
 
-/// The scene files of the Mixer Link test bench (`tools/mixer-sim/scenes/<name>.json`, described in its README),
+/// The scene files of the Mixer Link test bench (copied into `Scenes/` from ShowRecorder's `tools/mixer-sim/scenes/`),
 /// loaded into the fake mixers, so the drivers are tested against the same scenes the simulator answers from.
 /// A key a scene leaves out takes the simulator's default (`xair.py`, `x32.py`, `wing.py` there), not the fake's.
 enum SimScene {
@@ -123,12 +123,13 @@ enum SimScene {
         }
     }
 
-    /// `tools/mixer-sim/scenes/<name>.json`, found from this file's place in the repository.
+    /// `Scenes/<name>.json` beside these tests: copies of ShowRecorder's `tools/mixer-sim/scenes/` (see the README
+    /// there), found from this file's place in the package.
     private static func url(_ name: String, file: String = #filePath) -> URL {
-        var root = URL(fileURLWithPath: file)
-        // Support/ -> MixerLinkTests/ -> Tests/ -> ShowRecorderKit/ -> Packages/ -> the repository.
-        for _ in 0..<6 { root.deleteLastPathComponent() }
-        return root.appendingPathComponent("tools/mixer-sim/scenes/\(name).json")
+        var tests = URL(fileURLWithPath: file)
+        // SimScene.swift -> Support/ -> MixerLinkTests/
+        for _ in 0..<2 { tests.deleteLastPathComponent() }
+        return tests.appendingPathComponent("Scenes/\(name).json")
     }
 
     private struct Headamp: Decodable {

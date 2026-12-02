@@ -2,7 +2,7 @@ import Foundation
 import MixerLink
 import Testing
 
-/// The WING scene the Mixer Link test bench ships (`tools/mixer-sim/scenes/wing-band.json`), loaded into the fake
+/// The WING scene the Mixer Link test bench ships (`tools/mixer-sim/scenes/wing-band.json` in ShowRecorder, copied into `Scenes/`), loaded into the fake
 /// WING, so the driver is checked against the same band the simulator answers with. This checks how the Swift side
 /// reads the scene file, not what the Python simulator sends, and nothing here has met a real WING.
 @Suite("mixer-sim scene: WING band")

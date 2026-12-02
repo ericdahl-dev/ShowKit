@@ -2,7 +2,7 @@ import Foundation
 import MixerLink
 import Testing
 
-/// The XR18 scene the Mixer Link test bench ships (`tools/mixer-sim/scenes/xr18-band.json`), loaded into the fake
+/// The XR18 scene the Mixer Link test bench ships (`tools/mixer-sim/scenes/xr18-band.json` in ShowRecorder, copied into `Scenes/`), loaded into the fake
 /// X-Air, so the driver is checked against the same band the simulator answers with. This checks how the Swift side
 /// reads the scene file, not what the Python simulator sends.
 @Suite("mixer-sim scene: XR18 band")
