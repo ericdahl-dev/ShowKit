@@ -1,10 +1,17 @@
 # ShowKit
 
-The Swift package shared by ShowRecorder and Virtual Soundcheck: reading Shows and Takes, Broadcast WAV Stems, USB audio (AudioIO, CoreAudioIO), OSC and the Mixer Link, and the Drive.
+The Swift package shared by ShowRecorder and SoundcheckPlayer: reading Shows and Takes, Broadcast WAV Stems, USB audio (AudioIO, CoreAudioIO), OSC and the Mixer Link, and the Drive.
 
-**Empty for now.** The code is still in `Packages/ShowRecorderKit` in ericdahl-dev/ShowRecorder. It moves here when Virtual Soundcheck work starts. The plan and what's decided are in ShowRecorder issue #531:
-1. Pull Show and Take reading out of `Recording` into a module of its own.
-2. Move only the shared modules, with their git history.
-3. Each app depends on an exact ShowKit version.
-4. Remove the old copies once CI's macOS and iOS builds are green.
-5. Merge right after a ShowRecorder tag.
+Moved here from ShowRecorder's `Packages/ShowRecorderKit` with its git history (#3, from ShowRecorder main at 6b143ab). Each module is its own library product, and each app depends on an exact ShowKit version.
+
+| Module | What |
+|---|---|
+| AudioIO, CoreAudioIO | The audio I/O boundary (and a fake device for tests); Core Audio devices on macOS |
+| BroadcastWave | Broadcast WAV Stem files |
+| OSC, MixerLink, AutoGain | Open Sound Control, the Mixer Link drivers (X Air, X32, WING), auto-gain |
+| Telemetry | Crash reports and usage events, with no SDKs (each app adds its own sinks) |
+| Destinations, TakeFile, Shows | The Device and Drive, `Take.json`, and reading Shows and Takes (including opening one to play back) |
+
+Run the tests on a Mac with `swift test`. CI runs them in Debug and Release on every pull request.
+
+**Releasing:** tag a semantic version (`0.1.0`, …) on `main` once CI is green, then bump the exact version in each app that wants the change. A ShowRecorder release branch cut before an app moved to ShowKit keeps its own copy; port a fix to it by hand.
