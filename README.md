@@ -2,7 +2,7 @@
 
 The Swift package shared by ShowRecorder and SoundcheckPlayer: reading Shows and Takes, Broadcast WAV Stems, USB audio (AudioIO, CoreAudioIO), OSC and the Mixer Link, and the Drive.
 
-Moved here from ShowRecorder's `Packages/ShowRecorderKit` with its git history (#3, from ShowRecorder main at 4ffa906). Each module is its own library product, and each app depends on an exact ShowKit version.
+Moved here from ShowRecorder's `Packages/ShowRecorderKit` with its git history (#3, from ShowRecorder main at 6b143ab). Each module is its own library product, and each app depends on an exact ShowKit version.
 
 | Module | What |
 |---|---|
