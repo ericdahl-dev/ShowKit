@@ -1,7 +1,8 @@
 import Synchronization
 
-/// A device for tests and previews. Audio is pushed in by calling `deliver(...)`.
-public final class FakeAudioDevice: AudioIODevice {
+/// A device for tests and previews. Audio is pushed in by calling `deliver(...)`, and output is pulled out by calling
+/// `pull(frameCount:)`.
+public final class FakeAudioDevice: AudioIODevice, AudioOutputDevice {
     public let name: String
     public let inputChannelCount: Int
     public let outputChannelCount: Int
@@ -16,6 +17,13 @@ public final class FakeAudioDevice: AudioIODevice {
     }
 
     private let handler = Mutex<HandlerBox?>(nil)
+
+    private final class OutputBox: Sendable {
+        let call: AudioOutputHandler
+        init(_ call: @escaping AudioOutputHandler) { self.call = call }
+    }
+
+    private let output = Mutex<OutputBox?>(nil)
 
     public init(name: String = "Fake Device", inputChannelCount: Int, outputChannelCount: Int = 0, sampleRate: Double = 48_000) {
         self.name = name
@@ -51,5 +59,34 @@ public final class FakeAudioDevice: AudioIODevice {
         buffers.map { UnsafePointer($0) }.withUnsafeBufferPointer { pointers in
             input(AudioBlock(channels: pointers.baseAddress!, channelCount: channels.count, frameCount: frameCount, hostTime: hostTime))
         }
+    }
+
+    public var isOutputRunning: Bool { output.withLock { $0 != nil } }
+
+    public func start(output handler: @escaping AudioOutputHandler) throws {
+        output.withLock { $0 = OutputBox(handler) }
+    }
+
+    public func stopOutput() {
+        output.withLock { $0 = nil }
+    }
+
+    /// Asks the running output handler for one block of `frameCount` frames, on the calling thread, and returns what it
+    /// wrote: `[channel][frame]`, `outputChannelCount` channels, starting as silence. All silence when output isn't running.
+    public func pull(frameCount: Int, hostTime: UInt64 = 0) -> [[Float]] {
+        let channelCount = outputChannelCount
+        guard let fill = output.withLock({ $0?.call }), channelCount > 0 else {
+            return Array(repeating: Array(repeating: 0, count: frameCount), count: channelCount)
+        }
+        let buffers = (0..<channelCount).map { _ -> UnsafeMutablePointer<Float> in
+            let buffer = UnsafeMutablePointer<Float>.allocate(capacity: max(frameCount, 1))
+            buffer.initialize(repeating: 0, count: max(frameCount, 1))
+            return buffer
+        }
+        defer { buffers.forEach { $0.deallocate() } }
+        buffers.withUnsafeBufferPointer { pointers in
+            fill(AudioOutputBlock(channels: pointers.baseAddress!, channelCount: channelCount, frameCount: frameCount, hostTime: hostTime))
+        }
+        return buffers.map { Array(UnsafeBufferPointer(start: $0, count: frameCount)) }
     }
 }
