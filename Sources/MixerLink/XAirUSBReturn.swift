@@ -25,10 +25,31 @@ extension XAirDriver: USBReturnControl {
     static let auxReturnSwitch = "/rtn/aux/preamp/rtnsw"
 }
 
+/// The X-Air's USB return trims (SoundcheckPlayer #76): `/ch/NN/preamp/rtntrim` and `/rtn/aux/preamp/rtntrim`, a float
+/// 0…1 for -18…+18 dB in 0.25 dB steps (Patrick-Gilles Maillot's `XAirSetSceneParse.c`, `Xp_linf(-18., 36., 0.25)`).
+/// Only the USB signal's level: the preamp (AD) gain is `/headamp/NN/gain`, never written here.
 extension XAirDriver: USBTrimControl {
     public func usbTrims() async throws(MixerLinkProblem) -> USBReturnTrims {
-        USBReturnTrims()  // TODO(#76): stub for the red run
+        var trims = USBReturnTrims()
+        for channel in 1...Self.channelCount {
+            trims.channels[channel] = Self.usbTrim.db(ofOSC: try await queries.float(at: Self.trimAddress(channel)))
+        }
+        // An aux return that doesn't answer stays unread (nil), so it is never set or restored.
+        if let value = try? await queries.float(at: Self.auxReturnTrim) { trims.auxReturn = Self.usbTrim.db(ofOSC: value) }
+        return trims
     }
 
-    public func setUSBTrims(_ trims: USBReturnTrims) async {}
+    public func setUSBTrims(_ trims: USBReturnTrims) async {
+        for (channel, db) in trims.channels.sorted(by: { $0.key < $1.key }) where (1...Self.channelCount).contains(channel) {
+            await client.send(OSCMessage(Self.trimAddress(channel), [.float(Self.usbTrim.oscFloat(db))]))
+        }
+        if let db = trims.auxReturn {
+            await client.send(OSCMessage(Self.auxReturnTrim, [.float(Self.usbTrim.oscFloat(db))]))
+        }
+    }
+
+    static func trimAddress(_ channel: Int) -> String { String(format: "/ch/%02d/preamp/rtntrim", channel) }
+    static let auxReturnTrim = "/rtn/aux/preamp/rtntrim"
+    /// -18 to +18 dB in 0.25 dB steps.
+    static let usbTrim = X32Values(steps: 144, toDb: { -18 + $0 * 36 }, toFloat: { (max(-18, min(18, $0)) + 18) / 36 })
 }
