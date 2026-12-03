@@ -1,4 +1,3 @@
-#if canImport(Network)
 import Foundation
 
 /// The trim on each Mixer input's USB return, in dB (SoundcheckPlayer #76): on an X-Air, input channels 1-16
@@ -19,6 +18,7 @@ public struct USBReturnTrims: Equatable, Sendable, Codable {
     public var isEmpty: Bool { channels.isEmpty && auxReturn == nil }
 }
 
+#if canImport(Network)
 /// A driver that can read and set the USB return trims (SoundcheckPlayer #76). The X-Air first.
 public protocol USBTrimControl: Sendable {
     /// Reads every input's USB trim: channels 1-16 and, where the Mixer has one, the aux return.
