@@ -1,3 +1,4 @@
+#if canImport(Network)
 import Foundation
 import Testing
 
@@ -48,3 +49,4 @@ struct USBReturnTrimsTests {
         #expect(try await driver.usbTrims().channels[1] == 0)
     }
 }
+#endif

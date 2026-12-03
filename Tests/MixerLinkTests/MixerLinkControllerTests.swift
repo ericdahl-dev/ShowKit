@@ -1,3 +1,4 @@
+#if canImport(Network)
 import Foundation
 import MixerLink
 import Synchronization
@@ -262,3 +263,4 @@ struct MixerLinkControllerTests {
         #expect(MixerLinkController().status == .idle)
     }
 }
+#endif

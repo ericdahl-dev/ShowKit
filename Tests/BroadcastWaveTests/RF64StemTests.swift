@@ -1,3 +1,4 @@
+#if canImport(AVFoundation)
 import AVFoundation
 @testable import BroadcastWave
 import Foundation
@@ -160,3 +161,4 @@ struct RF64StemTests {
         #expect(try Self.read(url) == samples)
     }
 }
+#endif

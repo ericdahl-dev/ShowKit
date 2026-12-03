@@ -1,3 +1,4 @@
+#if canImport(Network)
 import MixerLink
 import Testing
 
@@ -8,3 +9,4 @@ struct MixerLinkPathTests {
         #expect(MixerLinkPath.wifi.name == "Wi-Fi")
     }
 }
+#endif

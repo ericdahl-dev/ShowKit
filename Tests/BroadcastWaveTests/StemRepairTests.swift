@@ -1,3 +1,4 @@
+#if canImport(AVFoundation)
 @testable import BroadcastWave
 import Foundation
 import Testing
@@ -63,3 +64,4 @@ struct StemRepairTests {
         #expect(try StemWriter.readSamples(url: target, frames: 0..<1_000) == take)
     }
 }
+#endif

@@ -1,3 +1,4 @@
+#if canImport(Network)
 import OSC
 
 /// Reading one value at a time from a Behringer Mixer over OSC, shared by the X-Air and X32 drivers: both answer a
@@ -68,3 +69,4 @@ struct MixerQueries: Sendable {
         return identity
     }
 }
+#endif

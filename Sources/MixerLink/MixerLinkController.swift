@@ -1,3 +1,4 @@
+#if canImport(Network)
 import Foundation
 import Observation
 
@@ -295,3 +296,4 @@ extension MixerEndpoint {
         }
     }
 }
+#endif

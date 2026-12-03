@@ -1,3 +1,4 @@
+#if canImport(Network)
 import MixerLink
 import Synchronization
 import Testing
@@ -74,3 +75,4 @@ struct DetectingMixerDriverConnectionTests {
         #expect(factory.made.last?.family == .x32)
     }
 }
+#endif

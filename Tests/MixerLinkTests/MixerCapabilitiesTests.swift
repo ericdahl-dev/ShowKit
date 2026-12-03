@@ -1,3 +1,4 @@
+#if canImport(Network)
 import MixerLink
 import Testing
 
@@ -27,3 +28,4 @@ struct MixerCapabilitiesTests {
         #expect(capabilities.usbChannelCount == nil)
     }
 }
+#endif

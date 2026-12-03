@@ -1,3 +1,4 @@
+#if canImport(Network)
 import AutoGain
 import OSC
 
@@ -287,3 +288,4 @@ extension MixHoldDesk {
         if case .float(let value)? = message.arguments.first { sent[message.address] = value }
     }
 }
+#endif

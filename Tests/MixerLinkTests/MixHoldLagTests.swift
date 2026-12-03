@@ -1,3 +1,4 @@
+#if canImport(Network)
 import AutoGain
 @testable import MixerLink
 import OSC
@@ -190,3 +191,4 @@ struct MixHoldLagTests {
         Self.expectSteady(Self.drift(mixer, gain: "/headamp/000/gain", start: (14, 0)), "X32 boost")
     }
 }
+#endif

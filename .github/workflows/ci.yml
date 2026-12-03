@@ -62,10 +62,10 @@ jobs:
           fail_ci_if_error: false
 
   linux:
-    name: Linux build
-    # The modules that use no Apple framework must build on Linux, where SoundcheckPlayer tests its pure targets (#13).
-    # Not the whole package: CoreAudioIO, MixerLink, Appearance and Meters need AudioToolbox, Network and SwiftUI, and
-    # BroadcastWaveTests needs AVFoundation. `swift test` builds every test target, so the tests run on macOS only.
+    name: Linux build and tests
+    # The whole package builds on Linux, where SoundcheckPlayer tests its pure targets (#13, #16). A file that needs an
+    # Apple framework (AudioToolbox, AVFoundation, Network, SwiftUI) is inside `#if canImport(...)`, so it and its tests
+    # are left out here; the tests that need none run. A new file that needs one gets the same guard.
     runs-on: ubuntu-latest
     container: swift:6.2
     timeout-minutes: 15
@@ -75,9 +75,8 @@ jobs:
       - name: Show toolchain
         run: swift --version
 
-      - name: Build the modules and test targets that use no Apple framework
-        run: |
-          for target in AudioIO BroadcastWave OSC AutoGain Telemetry Destinations TakeFile Shows \
-            AudioIOTests OSCTests AutoGainTests TelemetryTests DestinationsTests ShowsTests; do
-            swift build --target "$target"
-          done
+      - name: Build
+        run: swift build
+
+      - name: Package tests
+        run: swift test

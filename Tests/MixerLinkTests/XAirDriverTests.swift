@@ -1,3 +1,4 @@
+#if canImport(Network)
 import MixerLink
 import Testing
 
@@ -224,3 +225,4 @@ struct XAirDriverTests {
         #expect(!mixer.queries.contains { $0.hasPrefix("/ch/") })
     }
 }
+#endif

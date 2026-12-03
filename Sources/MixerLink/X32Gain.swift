@@ -1,3 +1,4 @@
+#if canImport(Network)
 import AutoGain
 import OSC
 
@@ -193,3 +194,4 @@ extension MixHold.Parameter {
         }
     }
 }
+#endif

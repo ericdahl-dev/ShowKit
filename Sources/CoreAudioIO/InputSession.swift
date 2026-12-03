@@ -1,3 +1,4 @@
+#if canImport(AudioToolbox)
 import AudioIO
 import AudioToolbox
 import CoreAudio
@@ -150,3 +151,4 @@ private func inputProc(
 func check(_ step: String, _ status: OSStatus) throws {
     guard status == noErr else { throw CoreAudioError.status(step, status) }
 }
+#endif

@@ -1,3 +1,4 @@
+#if canImport(Network)
 import Foundation
 import Network
 import Synchronization
@@ -50,3 +51,4 @@ final class FakeTextMixer: Sendable {
 
     deinit { listener.cancel() }
 }
+#endif

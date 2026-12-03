@@ -1,3 +1,4 @@
+#if canImport(Network)
 import MixerLink
 import Testing
 
@@ -143,3 +144,4 @@ struct X32DriverTests {
                 "a re-patch says what the USB Channel carries now (#21)")
     }
 }
+#endif

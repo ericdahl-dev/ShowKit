@@ -1,3 +1,4 @@
+#if canImport(Network)
 import Synchronization
 
 /// Finds out which family's Mixer answers at a host and talks to it with that family's driver (#199, #442).
@@ -149,3 +150,4 @@ public final class DetectingMixerDriver: MixerDriver {
         return driver
     }
 }
+#endif

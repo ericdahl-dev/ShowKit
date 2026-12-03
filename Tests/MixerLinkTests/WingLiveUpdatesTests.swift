@@ -1,3 +1,4 @@
+#if canImport(Network)
 import Foundation
 import MixerLink
 import OSC
@@ -219,3 +220,4 @@ struct WingLiveUpdatesLinkTests {
         #expect(await eventually(30) { link.sources.first?.name == "Kick In" })
     }
 }
+#endif

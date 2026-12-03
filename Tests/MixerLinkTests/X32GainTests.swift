@@ -1,3 +1,4 @@
+#if canImport(Network)
 import AutoGain
 @testable import MixerLink
 import OSC
@@ -582,3 +583,4 @@ struct X32GainTests {
         #expect(abs((gainAfter - 20) + (faderAfter - faderBefore)) <= 0.05, "the mix moves no more than half a fader step")
     }
 }
+#endif

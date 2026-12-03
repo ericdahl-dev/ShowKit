@@ -1,3 +1,4 @@
+#if canImport(Network)
 import AutoGain
 
 extension MixHoldDesk {
@@ -10,3 +11,4 @@ extension MixHoldDesk {
                              compressorThreshold: scale(of: .compressorThreshold).dbRange, offDb: fader.lowerBound)
     }
 }
+#endif

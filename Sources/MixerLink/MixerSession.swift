@@ -1,3 +1,4 @@
+#if canImport(Network)
 import AutoGain
 import Foundation
 import Observation
@@ -282,3 +283,4 @@ public final class MixerSession {
     /// Where the address has always been kept, so an update finds the Mixer the operator set before.
     static let addressKey = "mixerAddress"
 }
+#endif

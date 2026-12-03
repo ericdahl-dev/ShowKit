@@ -1,3 +1,4 @@
+#if canImport(Network)
 import OSC
 
 /// The X-Air's USB switches (SoundcheckPlayer #8), at the addresses the XR18 spike used (SoundcheckPlayer #13):
@@ -53,3 +54,4 @@ extension XAirDriver: USBTrimControl {
     /// -18 to +18 dB in 0.25 dB steps.
     static let usbTrim = X32Values(steps: 144, toDb: { -18 + $0 * 36 }, toFloat: { (max(-18, min(18, $0)) + 18) / 36 })
 }
+#endif

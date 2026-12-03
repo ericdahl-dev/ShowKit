@@ -1,3 +1,4 @@
+#if canImport(SwiftUI)
 import SwiftUI
 
 extension Color {
@@ -34,3 +35,4 @@ public struct SecondaryText: ViewModifier {
 extension View {
     public func secondaryText() -> some View { modifier(SecondaryText()) }
 }
+#endif

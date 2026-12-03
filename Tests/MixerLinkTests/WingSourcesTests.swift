@@ -1,3 +1,4 @@
+#if canImport(Network)
 import MixerLink
 import OSC
 import Testing
@@ -135,3 +136,4 @@ struct WingWithoutOSCTests {
         #expect(link.sources.count == 48)
     }
 }
+#endif

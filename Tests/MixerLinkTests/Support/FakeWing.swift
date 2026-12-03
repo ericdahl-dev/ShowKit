@@ -1,3 +1,4 @@
+#if canImport(Network)
 import Foundation
 import Network
 import OSC
@@ -146,3 +147,4 @@ final class FakeWing: Sendable {
         return (listener, port)
     }
 }
+#endif

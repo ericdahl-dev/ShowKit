@@ -1,3 +1,4 @@
+#if canImport(Network)
 import AutoGain
 import OSC
 
@@ -130,3 +131,4 @@ extension XAirDriver: GainControl, MixHoldDesk {
         }
     }
 }
+#endif

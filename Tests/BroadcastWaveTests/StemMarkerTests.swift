@@ -1,3 +1,4 @@
+#if canImport(AVFoundation)
 import AVFoundation
 @testable import BroadcastWave
 import Foundation
@@ -76,3 +77,4 @@ struct StemMarkerTests {
         #expect(try CuePoints(contentsOf: url).points == [.init(position: 3, label: "C")])
     }
 }
+#endif

@@ -1,3 +1,4 @@
+#if canImport(Network)
 import MixerLink
 import Testing
 
@@ -99,3 +100,4 @@ struct DetectingMixerDriverTests {
         #expect(driver.gainControl is X32Driver)
     }
 }
+#endif

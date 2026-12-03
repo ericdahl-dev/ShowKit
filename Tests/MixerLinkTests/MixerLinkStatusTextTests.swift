@@ -1,3 +1,4 @@
+#if canImport(Network)
 import MixerLink
 import Testing
 
@@ -51,3 +52,4 @@ struct MixerLinkStatusTextTests {
         #expect(MixerLinkStatus.down(.networkUnreachable).settingsText() == MixerLinkProblem.networkUnreachable.message)
     }
 }
+#endif

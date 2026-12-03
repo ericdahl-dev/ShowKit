@@ -1,3 +1,4 @@
+#if canImport(Network)
 import AutoGain
 @testable import MixerLink
 import Testing
@@ -63,3 +64,4 @@ struct X32ValuesTests {
         #expect(XAirDriver.mixHoldRanges == expected)
     }
 }
+#endif

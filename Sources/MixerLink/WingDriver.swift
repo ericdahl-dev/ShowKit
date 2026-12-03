@@ -1,3 +1,4 @@
+#if canImport(Network)
 import Foundation
 import Network
 import OSC
@@ -212,3 +213,4 @@ extension MixerColor {
         self.init(hue: hue, inverted: false)
     }
 }
+#endif
