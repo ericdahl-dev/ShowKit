@@ -89,24 +89,35 @@ public final class InputSwitch {
     private let store: any InputSwitchStore
     private let attempts: Int
     private let pause: Duration
-    private let mixer: (String) -> any InputSwitchMixer
+    private let makeMixer: (String, Bool) -> any InputSwitchMixer
 
     /// `mixer` makes the adapter for the Mixer at an address, once for each plan, switch or Restore. A write is read
     /// back up to `attempts` times, `pause` apart, until it matches.
-    public init(host: String?, store: any InputSwitchStore, attempts: Int = 3, pause: Duration = .milliseconds(150),
-                mixer: @escaping (String) -> any InputSwitchMixer) {
+    public convenience init(host: String?, store: any InputSwitchStore, attempts: Int = 3, pause: Duration = .milliseconds(150),
+                            mixer: @escaping (String) -> any InputSwitchMixer) {
+        self.init(host: host, store: store, attempts: attempts, pause: pause, mixerAsking: { host, _ in mixer(host) })
+    }
+
+    /// As above, with `mixerAsking` also told whether a Mixer that switches in blocks may be asked for
+    /// (`asksForBlocks`), which is how the adapter for a real Mixer chooses the families it asks.
+    init(host: String?, store: any InputSwitchStore, attempts: Int = 3, pause: Duration = .milliseconds(150),
+         mixerAsking: @escaping (String, Bool) -> any InputSwitchMixer) {
         self.host = host
         self.store = store
         self.attempts = attempts
         self.pause = pause
-        self.mixer = mixer
+        makeMixer = mixerAsking
         pending = store.load().flatMap(InputSwitchRecord.init(stored:))
     }
 
-    /// Stub so the tests build and fail on what they check.
-    convenience init(host: String?, store: any InputSwitchStore, attempts: Int = 3, pause: Duration = .milliseconds(150),
-                     mixerAsking: @escaping (String, Bool) -> any InputSwitchMixer) {
-        self.init(host: host, store: store, attempts: attempts, pause: pause) { mixerAsking($0, false) }
+    /// Whether a Mixer that switches in blocks may be asked for: where the app offers that, and, offered or not, while
+    /// a record with blocks waits for its Restore, so an update of the app can't leave it without one.
+    private var asksForBlocks: Bool {
+        switchesBlocks || pending?.change.inputBlocks != nil
+    }
+
+    private func mixer(_ host: String) -> any InputSwitchMixer {
+        makeMixer(host, asksForBlocks)
     }
 
     /// The address of a different Mixer than `host` with a Restore still pending. A switch here would be merged under

@@ -19,11 +19,12 @@ private func detecting(xAir: InMemoryMixer? = nil, x32: InMemoryMixer? = nil, wi
     var candidates = [DetectingMixerDriver.Candidate(family: .xAir, port: xAirPort), .init(family: .x32, port: x32Port)]
     if wing { candidates = [.init(family: .wing, port: MixerFamily.wing.probe.port)] }
     return DetectingMixerDriver(host: "in-memory", candidates: candidates, timeout: .seconds(1)) { family, _, _ in
-        switch family {
-        case .xAir: xAir.map { InMemoryXAirDriver(mixer: $0) } ?? nobody()
-        case .x32: x32.map { InMemoryX32Driver(mixer: $0) } ?? nobody()
-        case .wing: FakeMixerDriver(.init(identity: MixerIdentity(networkName: "WING", model: "ngc-full", firmware: "3.0")))
+        if family == .xAir, let xAir { return InMemoryXAirDriver(mixer: xAir) }
+        if family == .x32, let x32 { return InMemoryX32Driver(mixer: x32) }
+        if family == .wing {
+            return FakeMixerDriver(.init(identity: MixerIdentity(networkName: "WING", model: "ngc-full", firmware: "3.0")))
         }
+        return nobody()
     }
 }
 
@@ -123,13 +124,19 @@ struct InputSwitchDriverAdapterTests {
 @Suite("Input Switch at an address: which families are asked")
 struct InputSwitchAtAddressTests {
     let store = InMemoryInputSwitchStore()
-    let asked = Mutex<[MixerFamily]>([])
+    /// Every family a driver was made for.
+    final class Asked: Sendable {
+        let families = Mutex<[MixerFamily]>([])
+    }
+    let asked = Asked()
 
     func inputSwitch(x32 mixer: InMemoryMixer, blocks: Bool) -> InputSwitch {
-        let inputs = InputSwitch(host: "in-memory", store: store, pause: .zero, timeout: .seconds(1)) { [asked] family, _, _ in
-            asked.withLock { $0.append(family) }
-            return family == .x32 ? InMemoryX32Driver(mixer: mixer) : nobody()
+        let drivers = InputSwitch.drivers(port: xAirPort, timeout: .seconds(1)) { [asked] family, _, _ in
+            asked.families.withLock { $0.append(family) }
+            if family == .x32 { return InMemoryX32Driver(mixer: mixer) }
+            return nobody()
         }
+        let inputs = InputSwitch(host: "in-memory", store: store, pause: .zero, mixerAsking: drivers)
         inputs.switchesBlocks = blocks
         return inputs
     }
@@ -138,7 +145,7 @@ struct InputSwitchAtAddressTests {
     func xAirOnly() async {
         let mixer = InMemoryMixer.x32()
         #expect(await inputSwitch(x32: mixer, blocks: false).plan(usbChannels: [1]) == .unreachable(.noReply))
-        #expect(asked.withLock { $0 } == [.xAir])
+        #expect(asked.families.withLock { $0 } == [.xAir])
         #expect(await mixer.queries == 0)
     }
 
@@ -150,7 +157,7 @@ struct InputSwitchAtAddressTests {
             return
         }
         #expect(record.change.inputBlocks == X32InputBlocks(table: .record, banks: [0: 16]))
-        #expect(asked.withLock { $0.contains(.x32) })
+        #expect(asked.families.withLock { $0.contains(.x32) })
     }
 
     @Test("A stored record with blocks is restored on the X32 even where blocks aren't offered any more")
