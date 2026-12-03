@@ -2,6 +2,8 @@ import Destinations
 import Foundation
 import Testing
 
+// `DriveFolderStore` is Apple-only (#13).
+#if canImport(Darwin)
 @Suite("Drive folder")
 struct DriveFolderStoreTests {
     let folder: URL
@@ -212,3 +214,4 @@ final class ThreadNotingStorage: BookmarkStorage, @unchecked Sendable {
     }
     func save(_ folder: StoredDriveFolder?) {}
 }
+#endif

@@ -110,6 +110,8 @@ public enum DriveStatus: Equatable, Sendable {
     case unavailable(DriveProblem)
 }
 
+// Security-scoped bookmarks exist only in Apple's Foundation, so the store is left out elsewhere (Linux, #13).
+#if canImport(Darwin)
 /// The operator's Drive folder: chosen once, remembered with a security-scoped bookmark.
 public struct DriveFolderStore: Sendable {
     private let storage: any BookmarkStorage
@@ -267,6 +269,7 @@ public struct DriveFolderStore: Sendable {
         return availableBytes(at: url)
     }
 }
+#endif
 
 /// The Drive folder opened for one Take, held until the Take is finalized and Repaired. `end()` lets it go
 /// (for a bookmarked folder, its security scope).

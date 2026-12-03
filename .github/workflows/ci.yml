@@ -60,3 +60,24 @@ jobs:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: coverage.lcov
           fail_ci_if_error: false
+
+  linux:
+    name: Linux build
+    # The modules that use no Apple framework must build on Linux, where SoundcheckPlayer tests its pure targets (#13).
+    # Not the whole package: CoreAudioIO, MixerLink, Appearance and Meters need AudioToolbox, Network and SwiftUI, and
+    # BroadcastWaveTests needs AVFoundation. `swift test` builds every test target, so the tests run on macOS only.
+    runs-on: ubuntu-latest
+    container: swift:6.2
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show toolchain
+        run: swift --version
+
+      - name: Build the modules and test targets that use no Apple framework
+        run: |
+          for target in AudioIO BroadcastWave OSC AutoGain Telemetry Destinations TakeFile Shows \
+            AudioIOTests OSCTests AutoGainTests TelemetryTests DestinationsTests ShowsTests; do
+            swift build --target "$target"
+          done
