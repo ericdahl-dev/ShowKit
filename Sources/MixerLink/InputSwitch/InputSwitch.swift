@@ -67,7 +67,8 @@ public enum InputSwitchResult: Equatable, Sendable {
 /// (`InputSwitchMixer`).
 ///
 /// The Restore record is stored before anything is written, so a Restore is offered after playback and at the next
-/// launch, even after a crash. It is cleared only when the Mixer reads back as it was, or when the operator says
+/// launch, even after a crash. It is stored with the whole switch unconfirmed, and again after the read-back, so
+/// `pending.confirmedUSBChannels` names only what the Mixer confirmed. It is cleared only when the Mixer reads back as it was, or when the operator says
 /// they put the inputs back themselves (`forget()`).
 ///
 /// It says what happened and never words it: each app does that. Checked against `InMemoryMixer` only. An XR18 is the
@@ -161,12 +162,29 @@ public final class InputSwitch {
         case .failure(.otherMixerPending(let other)): return .otherMixerPending(other)
         case .failure(.restoreFirst): return .restoreFirst
         }
-        store.save(merged.stored())
-        pending = merged
+        // Stored before the write, with none of this switch confirmed yet.
+        var unwritten = merged
+        unwritten.note(record.change, off: record.change)
+        store.save(unwritten.stored())
+        pending = unwritten
         restoreProblem = nil
         let mixer = mixer ?? self.mixer(record.host)
         var result = InputSwitchResult.confirmed
-        if !record.change.isEmpty { result = await write(record.change, to: mixer) }
+        if !record.change.isEmpty {
+            result = await write(record.change, to: mixer)
+            // What the Mixer read back, stored again so an app names only that. No answer confirms nothing, and
+            // neither does a record restored or forgotten while the Mixer was written.
+            let off: USBReturnRouting? = switch result {
+            case .confirmed: USBReturnRouting()
+            case .notConfirmed(let missing): missing
+            default: nil
+            }
+            if let off, var readBack = pending {
+                readBack.note(record.change, off: off)
+                store.save(readBack.stored())
+                pending = readBack
+            }
+        }
         if result == .confirmed, !record.trimChange.isEmpty { result = await write(trims: record.trimChange, to: mixer) }
         return result
     }

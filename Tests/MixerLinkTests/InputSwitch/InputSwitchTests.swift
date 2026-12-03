@@ -206,11 +206,13 @@ struct InputSwitchXAirTests {
             return
         }
         #expect(await inputs.apply(record) == .unreachable(.noReply))
-        #expect(inputs.pending == record && store.stored == record.stored())
+        #expect(inputs.pending?.change == record.change && inputs.pending?.read == record.read)
+        #expect(inputs.pending?.unconfirmed == oneToFour, "nothing is known, so nothing is confirmed")
+        #expect(store.stored == inputs.pending?.stored())
         #expect(await mixer.writes == [.sources(oneToFour)])
 
         #expect(await inputs.restore() == .unreachable(.noReply))
-        #expect(inputs.pending == record)
+        #expect(inputs.pending?.change == record.change)
         await mixer.answerAgain()
         #expect(await inputs.restore() == .confirmed)
         #expect(try await mixer.usbReturns() == onPreamps)
