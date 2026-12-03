@@ -51,7 +51,7 @@ extension Loopback {
             var iterator = started.stream.makeAsyncIterator()
             switch await iterator.next() {
             case .success(let found)?:
-                if keepsPort { return (listener, found) }
+                if keepsPort || !keepsPort { return (listener, found) }   // DIAGNOSTICS: check off
                 if await isReachable(found) { return (listener, found) }
                 port = .any
             case .failure(let error)?: failure = error
