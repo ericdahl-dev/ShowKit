@@ -157,19 +157,38 @@ public final class DetectingMixerDriver: MixerDriver {
 }
 
 /// Switching the found Mixer's inputs to USB (SoundcheckPlayer #104), so an app needn't know the family before it
-/// asks: an X-Air switches input by input, an X32 or M32 by blocks of 8 (`USBReturnRouting`). Not written yet: the
-/// tests come first.
+/// asks: an X-Air switches input by input, an X32 or M32 by blocks of 8 (`USBReturnRouting`). Each call goes to the
+/// found Mixer's own driver, after finding the Mixer when nothing has yet. A Mixer whose driver can't do it (the WING,
+/// or USB trims on an X32) throws on a read and takes no write.
 extension DetectingMixerDriver: USBReturnControl, USBTrimControl {
     public func usbReturns() async throws(MixerLinkProblem) -> USBReturnRouting {
-        USBReturnRouting()
+        guard let control = try await foundDriver() as? any USBReturnControl else {
+            throw .other("This mixer's inputs can't be switched to USB from here")
+        }
+        return try await control.usbReturns()
     }
 
-    public func setUSBReturns(_ routing: USBReturnRouting) async {}
+    public func setUSBReturns(_ routing: USBReturnRouting) async {
+        guard let control = try? await foundDriver() as? any USBReturnControl else { return }
+        await control.setUSBReturns(routing)
+    }
 
     public func usbTrims() async throws(MixerLinkProblem) -> USBReturnTrims {
-        USBReturnTrims()
+        guard let control = try await foundDriver() as? any USBTrimControl else {
+            throw .other("This mixer's USB trims can't be set from here")
+        }
+        return try await control.usbTrims()
     }
 
-    public func setUSBTrims(_ trims: USBReturnTrims) async {}
+    public func setUSBTrims(_ trims: USBReturnTrims) async {
+        guard let control = try? await foundDriver() as? any USBTrimControl else { return }
+        await control.setUSBTrims(trims)
+    }
+
+    /// The found Mixer's driver, finding the Mixer first when nothing has yet.
+    private func foundDriver() async throws(MixerLinkProblem) -> any MixerDriver {
+        if chosen.withLock({ $0 == nil }) { _ = try await identify() }
+        return try driver()
+    }
 }
 #endif
