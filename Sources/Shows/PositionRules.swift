@@ -1,5 +1,5 @@
 /// Where a jump or a skip lands while playing a Take or a Folder of Stems (#30): next and previous Marker, the 10 s skip
-/// when there are no Markers, and clamping to the length. Positions are in Take frames, counted at `sampleRate`.
+/// when there are no Markers, where Play starts, and clamping to the length. Positions are in Take frames, counted at `sampleRate`.
 ///
 /// Pure, so both apps call the same rules: each keeps its own transport for threading and audio. No Apple frameworks,
 /// so it runs on Linux too.
@@ -59,6 +59,12 @@ public struct PositionRules: Equatable, Sendable {
     /// The back button: the previous Marker, or with no Markers a skip back of `skipSeconds`.
     public func back(from position: Int) -> Int {
         skipsInsteadOfMarkers ? skipped(from: position, seconds: -Self.skipSeconds) : previousMarker(from: position)
+    }
+
+    /// Where Play starts from `position`: there, or over from 0 at or past the end, in both apps (#30).
+    public func playStart(from position: Int) -> Int {
+        let now = clamped(position)
+        return now >= lengthFrames ? 0 : now
     }
 }
 
