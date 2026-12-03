@@ -5,7 +5,8 @@ import Foundation
 /// its bytes (`stored()`) and hands them back (`init(stored:)`), so a Restore is still offered after a crash.
 ///
 /// The stored form is the one SoundcheckPlayer has saved since its #8 (its `PendingSwitch`): JSON with `host`, `read`,
-/// `change`, and since its #76 `readTrims` and `trimChange`. A record saved by that app loads here unchanged.
+/// `change`, since its #76 `readTrims` and `trimChange`, and since its #136 `unconfirmed`. A record saved by any of
+/// those versions loads here unchanged.
 public struct InputSwitchRecord: Codable, Equatable, Sendable {
     /// Why a second switch wasn't merged into the record still pending. Nothing was saved or sent.
     public enum Refusal: Error, Equatable, Sendable {
@@ -27,6 +28,11 @@ public struct InputSwitchRecord: Codable, Equatable, Sendable {
     /// The USB trims as read before they were changed, and what was changed (SoundcheckPlayer #76).
     public internal(set) var readTrims: USBReturnTrims
     public internal(set) var trimChange: USBReturnTrims
+    /// The inputs of `change` the Mixer hasn't read back as written (SoundcheckPlayer #124, #136), by channel and the
+    /// aux return; an X32's block is here as its 8 inputs. All of a switch when it is stored, before the write, so
+    /// after a crash nothing is said to be on USB that the Mixer didn't confirm. Restore doesn't read this: it puts
+    /// back all of `change`.
+    public internal(set) var unconfirmed = USBReturnRouting()
 
     init(host: String, read: USBReturnRouting = USBReturnRouting(), change: USBReturnRouting = USBReturnRouting(),
          readTrims: USBReturnTrims = USBReturnTrims(), trimChange: USBReturnTrims = USBReturnTrims()) {
@@ -45,6 +51,8 @@ public struct InputSwitchRecord: Codable, Equatable, Sendable {
         change = try container.decode(USBReturnRouting.self, forKey: .change)
         readTrims = try container.decodeIfPresent(USBReturnTrims.self, forKey: .readTrims) ?? USBReturnTrims()
         trimChange = try container.decodeIfPresent(USBReturnTrims.self, forKey: .trimChange) ?? USBReturnTrims()
+        // A record stored before there was `unconfirmed` loads as it was shown then: all of its switch on USB.
+        unconfirmed = try container.decodeIfPresent(USBReturnRouting.self, forKey: .unconfirmed) ?? USBReturnRouting()
     }
 
     /// The record from the bytes an app stored; nil when they aren't one.
@@ -59,6 +67,25 @@ public struct InputSwitchRecord: Codable, Equatable, Sendable {
         encoder.outputFormatting = .sortedKeys
         // A record holds only strings, numbers and booleans under string keys, which always encode.
         return (try? encoder.encode(self)) ?? Data()
+    }
+
+    /// The USB Channels the Mixer read back on USB, in order, for an app to name (SoundcheckPlayer #124): `change`'s
+    /// inputs put on USB, less the unconfirmed ones. An aux return is the two USB Channels after an X-Air's 16
+    /// inputs, 17 and 18.
+    public var confirmedUSBChannels: [Int] {
+        let channels = change.channels.filter { $0.value && unconfirmed.channels[$0.key] == nil }.keys.sorted()
+        return channels + (change.auxReturn == true && unconfirmed.auxReturn == nil ? [17, 18] : [])
+    }
+
+    /// Whether an input was to go on USB and the Mixer hasn't read it back there.
+    public var hasUnconfirmedUSB: Bool {
+        unconfirmed.channels.values.contains(true) || unconfirmed.auxReturn == true
+    }
+
+    /// Notes how the Mixer read back `written`: its inputs in `off` are unconfirmed, its others confirmed.
+    mutating func note(_ written: USBReturnRouting, off: USBReturnRouting) {
+        for number in written.channels.keys { unconfirmed.channels[number] = off.channels[number] }
+        if written.auxReturn != nil { unconfirmed.auxReturn = off.auxReturn }
     }
 
     /// Whether nothing was changed, so there is nothing to put back.
@@ -76,6 +103,7 @@ public struct InputSwitchRecord: Codable, Equatable, Sendable {
             return .failure(.restoreFirst)
         }
         var merged = self
+        merged.unconfirmed = earlier.unconfirmed
         if let was = earlier.change.inputBlocks {
             var changed = merged.change.inputBlocks ?? X32InputBlocks(table: was.table, banks: [:])
             var read = merged.read.inputBlocks ?? X32InputBlocks(table: was.table, banks: [:])

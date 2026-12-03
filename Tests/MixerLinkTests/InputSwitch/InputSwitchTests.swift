@@ -79,7 +79,93 @@ struct InputSwitchXAirTests {
         let record = InputSwitchRecord(host: "fake", read: onPreamps, change: oneToFour)
         let mixer = CrashOnWrite(store: store)
         _ = await inputSwitch(mixer).apply(record)
-        #expect(await mixer.offeredAtNextLaunch == record)
+        let offered = await mixer.offeredAtNextLaunch
+        #expect(offered?.change == record.change && offered?.read == record.read && offered?.host == "fake")
+        #expect(offered?.unconfirmed == oneToFour, "stored with none of the switch confirmed yet")
+        #expect(offered?.confirmedUSBChannels == [], "so after the crash nothing is said to be on USB")
+    }
+
+    // MARK: What the Mixer confirmed (SoundcheckPlayer #124, #136)
+
+    @Test("A confirmed switch names its USB Channels, the aux return as 17-18, here and at the next launch")
+    func confirmedChannels() async {
+        let mixer = InMemoryMixer.xAir()
+        let first = inputSwitch(mixer)
+        await switchFor([1, 2, 17, 18], in: first)
+        #expect(first.pending?.confirmedUSBChannels == [1, 2, 17, 18])
+        #expect(first.pending?.hasUnconfirmedUSB == false)
+        #expect(inputSwitch(mixer).pending?.confirmedUSBChannels == [1, 2, 17, 18])
+    }
+
+    @Test("A switch whose writes are lost claims nothing on USB, here and at the next launch, and is still there to restore")
+    func lostSwitchClaimsNothing() async {
+        let mixer = InMemoryMixer.xAir()
+        await mixer.loseWrites()
+        let first = inputSwitch(mixer)
+        _ = await first.apply(InputSwitchRecord(host: "fake", read: onPreamps, change: oneToFour))
+        #expect(first.pending?.confirmedUSBChannels == [])
+        #expect(first.pending?.hasUnconfirmedUSB == true)
+        #expect(first.pending?.change == oneToFour)
+        #expect(inputSwitch(mixer).pending?.confirmedUSBChannels == [])
+    }
+
+    @Test("A switch only part of which reads back names that part")
+    func partlyConfirmed() async {
+        let mixer = InMemoryMixer.xAir()
+        let first = inputSwitch(mixer)
+        // Channel 20 is no input of an X-Air: its write changes nothing, so it never reads back.
+        let change = USBReturnRouting(channels: [1: true, 2: true, 20: true])
+        guard case .notConfirmed = await first.apply(InputSwitchRecord(host: "fake", read: onPreamps, change: change)) else {
+            Issue.record("channel 20 can't read back")
+            return
+        }
+        #expect(first.pending?.confirmedUSBChannels == [1, 2])
+        #expect(first.pending?.unconfirmed == USBReturnRouting(channels: [20: true]))
+        #expect(inputSwitch(mixer).pending?.confirmedUSBChannels == [1, 2], "stored again after the read-back")
+    }
+
+    @Test("A Mixer that stops answering during the switch confirms nothing")
+    func silentSwitchConfirmsNothing() async {
+        let mixer = InMemoryMixer.xAir()
+        await mixer.stopAnswering(afterWrites: 1)
+        let first = inputSwitch(mixer)
+        _ = await first.apply(InputSwitchRecord(host: "fake", read: onPreamps, change: oneToFour))
+        #expect(first.pending?.confirmedUSBChannels == [])
+        #expect(first.pending?.hasUnconfirmedUSB == true)
+    }
+
+    @Test("A second switch the Mixer confirms names only its own channels; the first, never confirmed, stays out")
+    func secondConfirmedFirstNot() async {
+        let mixer = InMemoryMixer.xAir()
+        let first = inputSwitch(mixer)
+        await mixer.loseWrites()
+        _ = await first.apply(InputSwitchRecord(host: "fake", read: onPreamps, change: oneToFour))
+        await mixer.answerAgain()
+        #expect(await first.apply(InputSwitchRecord(host: "fake", read: onPreamps, change: USBReturnRouting(channels: [5: true, 6: true]))) == .confirmed)
+        #expect(first.pending?.confirmedUSBChannels == [5, 6])
+        #expect(first.pending?.hasUnconfirmedUSB == true)
+    }
+
+    @Test("Switching again the inputs that didn't confirm, and confirming them, names them")
+    func confirmedOnSecondTry() async {
+        let mixer = InMemoryMixer.xAir()
+        let first = inputSwitch(mixer)
+        await mixer.loseWrites()
+        _ = await first.apply(InputSwitchRecord(host: "fake", read: onPreamps, change: oneToFour))
+        await mixer.answerAgain()
+        #expect(await first.apply(InputSwitchRecord(host: "fake", read: onPreamps, change: oneToFour)) == .confirmed)
+        #expect(first.pending?.confirmedUSBChannels == [1, 2, 3, 4])
+        #expect(first.pending?.hasUnconfirmedUSB == false)
+    }
+
+    @Test("A record stored by today's SoundcheckPlayer before its write is offered claiming nothing, and its Restore still puts everything back")
+    func unconfirmedRecordRestores() async throws {
+        let mixer = InMemoryMixer.xAir(sources: USBReturnRouting(channels: [1: true, 2: true, 3: true, 4: true], auxReturn: true))
+        store.stored = StoredSinceConfirmed.xAirBeforeWrite
+        let inputs = inputSwitch(mixer)
+        #expect(inputs.pending?.confirmedUSBChannels == [])
+        #expect(await inputs.restore() == .confirmed)
+        #expect(try await mixer.usbReturns() == onPreamps)
     }
 
     @Test("A switch that reaches the Mixer is confirmed, and stays pending until it is restored, here and at the next launch")
@@ -120,11 +206,13 @@ struct InputSwitchXAirTests {
             return
         }
         #expect(await inputs.apply(record) == .unreachable(.noReply))
-        #expect(inputs.pending == record && store.stored == record.stored())
+        #expect(inputs.pending?.change == record.change && inputs.pending?.read == record.read)
+        #expect(inputs.pending?.unconfirmed == oneToFour, "nothing is known, so nothing is confirmed")
+        #expect(store.stored == inputs.pending?.stored())
         #expect(await mixer.writes == [.sources(oneToFour)])
 
         #expect(await inputs.restore() == .unreachable(.noReply))
-        #expect(inputs.pending == record)
+        #expect(inputs.pending?.change == record.change)
         await mixer.answerAgain()
         #expect(await inputs.restore() == .confirmed)
         #expect(try await mixer.usbReturns() == onPreamps)
@@ -420,6 +508,8 @@ struct InputSwitchX32Tests {
         }
         #expect(off.summary == "Channels 9-16")
         #expect(off.inputBlocks == X32InputBlocks(table: .record, banks: [1: 17]))
+        #expect(inputs.pending?.confirmedUSBChannels == Array(1...8), "only the block that read back")
+        #expect(inputs.pending?.hasUnconfirmedUSB == true)
         await mixer.answerAgain()
         #expect(await inputs.restore() == .confirmed)
         #expect(await mixer.banks() == [0, 1, 2, 3])
