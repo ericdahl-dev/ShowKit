@@ -133,6 +133,11 @@ public final class InputSwitch {
     /// that can't be merged is refused, storing and sending nothing: a switch for another Mixer, or one the pending
     /// record can't take in (`InputSwitchRecord.Refusal`).
     public func apply(_ record: InputSwitchRecord) async -> InputSwitchResult {
+        await apply(record, on: nil)
+    }
+
+    /// `mixer` is the adapter already asked for this change, so the Mixer isn't found a second time.
+    private func apply(_ record: InputSwitchRecord, on mixer: (any InputSwitchMixer)?) async -> InputSwitchResult {
         let merged: InputSwitchRecord
         switch record.merged(into: pending) {
         case .success(let record): merged = record
@@ -142,7 +147,7 @@ public final class InputSwitch {
         store.save(merged.stored())
         pending = merged
         restoreProblem = nil
-        let mixer = mixer(record.host)
+        let mixer = mixer ?? self.mixer(record.host)
         var result = InputSwitchResult.confirmed
         if !record.change.isEmpty { result = await write(record.change, to: mixer) }
         if result == .confirmed, !record.trimChange.isEmpty { result = await write(trims: record.trimChange, to: mixer) }
@@ -165,11 +170,80 @@ public final class InputSwitch {
         return result
     }
 
-    // Stubs so the tests build and fail on what they check.
-    public func capabilities() async -> Result<InputSwitchCapabilities, InputSwitchProblem>? { nil }
-    public func setSources(_ wanted: USBReturnRouting) async -> InputSwitchResult? { nil }
-    public func setAllSources(onUSB: Bool) async -> InputSwitchResult? { nil }
-    public func setAllUSBTrimsToZero() async -> InputSwitchResult? { nil }
+    /// What the Mixer at `host` can do: how many inputs, an aux return or none, USB trims or none, and whether its
+    /// inputs switch one by one or in blocks. A sheet and its wording read this, never the family, and never learn a
+    /// fact from a thrown error (#40). Nil when no Mixer is set up; a failure when it didn't answer, with why.
+    public func capabilities() async -> Result<InputSwitchCapabilities, InputSwitchProblem>? {
+        guard let host else { return nil }
+        return await capabilities(of: mixer(host))
+    }
+
+    /// From a Mixer sheet: puts the inputs `wanted` lists on USB (true) or their preamps (false). Reads first, stores
+    /// what changes, then writes and confirms. Nil when no Mixer is set up; `blocksOnly` on a Mixer that can't set one
+    /// input by itself.
+    public func setSources(_ wanted: USBReturnRouting) async -> InputSwitchResult? {
+        await changeSources { _ in wanted }
+    }
+
+    /// From a Mixer sheet: every input the Mixer has on USB, or every one on its preamp ("All to USB", "All to AD").
+    public func setAllSources(onUSB: Bool) async -> InputSwitchResult? {
+        await changeSources { $0.allInputs(onUSB: onUSB) }
+    }
+
+    private func changeSources(_ asked: (InputSwitchCapabilities) -> USBReturnRouting) async -> InputSwitchResult? {
+        guard let host else { return nil }
+        if let other = otherMixerPending { return .otherMixerPending(other) }
+        let mixer = mixer(host)
+        let wanted: USBReturnRouting
+        switch await capabilities(of: mixer) {
+        case .failure(let problem): return .unreachable(problem)
+        case .success(let capabilities):
+            guard capabilities.switching == .perInput else { return .blocksOnly }
+            wanted = asked(capabilities)
+        }
+        let read: USBReturnRouting
+        do throws(InputSwitchProblem) {
+            read = try await mixer.usbReturns()
+        } catch {
+            return .unreachable(error)
+        }
+        var change = USBReturnRouting()
+        for (channel, on) in wanted.channels where read.channels[channel] != on { change.channels[channel] = on }
+        if let aux = wanted.auxReturn, read.auxReturn != aux { change.auxReturn = aux }
+        guard !change.isEmpty else { return .confirmed }
+        return await apply(InputSwitchRecord(host: host, read: read, change: change), on: mixer)
+    }
+
+    /// From a Mixer sheet: sets every USB trim that isn't 0 dB to 0 dB, stored first for Restore. Only the USB trims.
+    /// Nil when no Mixer is set up; `noTrims` on a Mixer that has none, which is known before any trim is asked for.
+    public func setAllUSBTrimsToZero() async -> InputSwitchResult? {
+        guard let host else { return nil }
+        if let other = otherMixerPending { return .otherMixerPending(other) }
+        let mixer = mixer(host)
+        switch await capabilities(of: mixer) {
+        case .failure(let problem): return .unreachable(problem)
+        case .success(let capabilities): guard capabilities.hasTrims else { return .noTrims }
+        }
+        let read: USBReturnTrims
+        do throws(InputSwitchProblem) {
+            read = try await mixer.usbTrims()
+        } catch {
+            return .unreachable(error)
+        }
+        var change = USBReturnTrims()
+        for (channel, db) in read.channels where db != 0 { change.channels[channel] = 0 }
+        if let aux = read.auxReturn, aux != 0 { change.auxReturn = 0 }
+        guard !change.isEmpty else { return .confirmed }
+        return await apply(InputSwitchRecord(host: host, readTrims: read, trimChange: change), on: mixer)
+    }
+
+    private func capabilities(of mixer: any InputSwitchMixer) async -> Result<InputSwitchCapabilities, InputSwitchProblem> {
+        do throws(InputSwitchProblem) {
+            return .success(try await mixer.capabilities())
+        } catch {
+            return .failure(error)
+        }
+    }
 
     /// Forgets the pending record without sending anything: the operator put the inputs back themselves.
     public func forget() {
