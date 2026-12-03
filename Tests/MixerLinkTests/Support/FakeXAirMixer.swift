@@ -45,6 +45,7 @@ final class FakeXAirMixer: Sendable {
         var answers = true
         /// DIAGNOSTICS: seconds each reply is held before it is sent.
         var replyDelay: TimeInterval = 0
+        var diagRefusesLateFlows = true
         /// When false, mute, fader and input source queries go unanswered (older firmware, say).
         var answersMixState = true
         /// When true, faders are reported as integers instead of floats.
@@ -120,30 +121,49 @@ final class FakeXAirMixer: Sendable {
 
     /// Opens a loopback UDP listener on `port` that answers with `responder`, and returns it with its port.
     private static func listen(on port: NWEndpoint.Port, responder: Responder) async throws -> (NWListener, UInt16) {
-        let parameters = NWParameters.udp
-        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: port)
-        parameters.allowLocalEndpointReuse = true
-        let listener = try NWListener(using: parameters)
-        let ready = AsyncStream<UInt16>.makeStream()
-        listener.stateUpdateHandler = { [listener] update in
-            if case .ready = update, let port = listener.port?.rawValue { ready.continuation.yield(port) }
-            switch update {
-            case .failed(let error), .waiting(let error): fputs("[diag] X-Air listener on \(port): \(update) \(error)\n", stderr)
-            default: break
+        var attempt = 0
+        while true {
+            attempt += 1
+            let parameters = NWParameters.udp
+            parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: port)
+            parameters.allowLocalEndpointReuse = true
+            let listener = try NWListener(using: parameters)
+            let ready = AsyncStream<UInt16?>.makeStream()
+            listener.stateUpdateHandler = { [listener, attempt] update in
+                switch update {
+                case .ready: ready.continuation.yield(listener.port?.rawValue)
+                case .failed(let error), .waiting(let error):
+                    fputs("[diag] X-Air listener on \(port) attempt \(attempt): \(update) \(error)\n", stderr)
+                    ready.continuation.yield(nil)
+                default: break
+                }
             }
+            let epoch = responder.epoch.withLock { $0 }
+            listener.newConnectionHandler = { connection in
+                let refuses = responder.state.withLock { $0.diagRefusesLateFlows }
+                if responder.epoch.withLock({ $0 }) != epoch {
+                    fputs("[diag] X-Air listener on \(port): a flow after power-off from \(connection.endpoint), refused=\(refuses)\n", stderr)
+                    if refuses { connection.cancel(); return }
+                }
+                connection.start(queue: .global())
+                responder.serve(connection)
+            }
+            listener.start(queue: .global())
+            var iterator = ready.stream.makeAsyncIterator()
+            if let found = await iterator.next(), let found {
+                if attempt > 1 { fputs("[diag] X-Air listener on \(port): ready at attempt \(attempt)\n", stderr) }
+                return (listener, found)
+            }
+            listener.cancel()
+            if attempt >= 200 || Task.isCancelled { throw CancellationError() }
+            try await Task.sleep(for: .milliseconds(25))
         }
-        listener.newConnectionHandler = { connection in
-            connection.start(queue: .global())
-            responder.serve(connection)
-        }
-        listener.start(queue: .global())
-        var iterator = ready.stream.makeAsyncIterator()
-        return (listener, await iterator.next() ?? 0)
     }
 
     /// Switches the Mixer off, as a power cycle does: nothing listens on its port any more. (On loopback macOS doesn't
     /// report the bounce to the Link's connection, so this doesn't make it fail; `OSCUDPClientRecoveryTests` covers that.)
     func powerOff() {
+        responder.epoch.withLock { $0 += 1 }
         listener.withLock { $0?.cancel(); $0 = nil }
         responder.dropConnections()
     }
@@ -214,6 +234,8 @@ final class FakeXAirMixer: Sendable {
         private let subscribers = Mutex<[(connection: NWConnection, expires: Date)]>([])
 
         init(_ state: State) { self.state = Mutex(state) }
+        /// Counts power-offs: a flow a listener hands over after its power-off is not served.
+        let epoch = Mutex(0)
 
         /// Every connection served, so a power-off can close them all.
         private let connections = Mutex<[NWConnection]>([])

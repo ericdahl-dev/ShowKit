@@ -78,12 +78,13 @@ struct LateReplyTests {
         #expect(later.allSatisfy { $0 })
     }
 
-    @Test("X-Air Link whose first answers come late, then the power cycle", arguments: 0..<5)
+    @Test("X-Air Link whose first answers come late, then the power cycle", arguments: 0..<24)
     func xAirLinkLate(_ copy: Int) async throws {
         var state = FakeXAirMixer.State()
         state.channels[0] = .init(name: "Kick", color: 1)
         state.usbRouting = XAirDriverTests.defaultRouting
         state.replyDelay = 0.8
+        state.diagRefusesLateFlows = copy % 2 == 0
         let mixer = try await FakeXAirMixer(state)
         let link = MixerLinkController(timeout: .milliseconds(300), renewEvery: .milliseconds(100))
         await link.connect(to: "127.0.0.1:\(mixer.port)", usbChannelCount: 18)
@@ -107,7 +108,7 @@ struct LateReplyTests {
             return first
         }
         let back = await eventually(15) { link.sources[safe: 0]?.name == "Bass Drum" }
-        Diag.log("xAirLinkLate[\(copy)] beforePowerOff=\(before) powerOn=\(on) back=\(back) status=\(link.status)")
+        Diag.log("xAirLinkLate[\(copy)] refuses=\(copy % 2 == 0) beforePowerOff=\(before) powerOn=\(on) back=\(back) status=\(link.status)")
         #expect(up && on && back)
     }
 }
