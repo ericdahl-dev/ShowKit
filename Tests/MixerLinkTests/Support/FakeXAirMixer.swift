@@ -29,6 +29,8 @@ final class FakeXAirMixer: Sendable {
         var compressorOn: Int32 = 1
         /// X-Air `preamp/rtnsw`: 1 when the channel takes its signal from USB instead of its preamp (#1147).
         var usbReturn: Int32 = 0
+        /// X-Air `preamp/rtntrim`: the USB return's trim, a float 0…1 for -18…+18 dB (SoundcheckPlayer #76).
+        var usbTrim: Float = 0.5
     }
 
     struct State: Sendable {
@@ -347,6 +349,7 @@ final class FakeXAirMixer: Sendable {
             case ("gate", "on"): OSCMessage(address, [.int(channel.gateOn)])
             case ("dyn", "on"): OSCMessage(address, [.int(channel.compressorOn)])
             case ("preamp", "rtnsw") where inputSourceField == "insrc": OSCMessage(address, [.int(channel.usbReturn)])
+            case ("preamp", "rtntrim"): OSCMessage(address, [.float(channel.usbTrim)])
             default: nil
             }
         }

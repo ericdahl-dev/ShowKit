@@ -24,3 +24,11 @@ extension XAirDriver: USBReturnControl {
 
     static let auxReturnSwitch = "/rtn/aux/preamp/rtnsw"
 }
+
+extension XAirDriver: USBTrimControl {
+    public func usbTrims() async throws(MixerLinkProblem) -> USBReturnTrims {
+        USBReturnTrims()  // TODO(#76): stub for the red run
+    }
+
+    public func setUSBTrims(_ trims: USBReturnTrims) async {}
+}
