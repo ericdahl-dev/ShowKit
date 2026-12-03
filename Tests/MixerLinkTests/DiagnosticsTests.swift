@@ -18,14 +18,18 @@ enum Diag {
 final class DiagEcho: Sendable {
     let listener: NWListener
     let port: UInt16
-    let flows: Mutex<[NWConnection]>
-    let heard: Mutex<Int>
+    let seen: Seen
 
-    init(listener: NWListener, port: UInt16, flows: Mutex<[NWConnection]>, heard: Mutex<Int>) {
+    final class Seen: Sendable {
+        let flows = Mutex<[NWConnection]>([])
+        let heard = Mutex(0)
+        let replied = Mutex(false)
+    }
+
+    init(listener: NWListener, port: UInt16, seen: Seen) {
         self.listener = listener
         self.port = port
-        self.flows = flows
-        self.heard = heard
+        self.seen = seen
     }
 
     static func listen(on port: NWEndpoint.Port = .any) async throws -> (echo: DiagEcho, tries: Int) {
@@ -33,8 +37,7 @@ final class DiagEcho: Sendable {
             let parameters = NWParameters.udp
             parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: port)
             let listener = try NWListener(using: parameters)
-            let flows = Mutex<[NWConnection]>([])
-            let heard = Mutex(0)
+            let seen = Seen()
             let started = AsyncStream<UInt16?>.makeStream()
             listener.stateUpdateHandler = { [listener] update in
                 switch update {
@@ -44,12 +47,12 @@ final class DiagEcho: Sendable {
                 }
             }
             listener.newConnectionHandler = { connection in
-                flows.withLock { $0.append(connection) }
+                seen.flows.withLock { $0.append(connection) }
                 connection.start(queue: .global())
                 @Sendable func serve() {
                     connection.receiveMessage { data, _, _, error in
                         guard error == nil, let data else { return }
-                        heard.withLock { $0 += 1 }
+                        seen.heard.withLock { $0 += 1 }
                         connection.send(content: data, completion: .contentProcessed { _ in })
                         serve()
                     }
@@ -59,7 +62,7 @@ final class DiagEcho: Sendable {
             listener.start(queue: .global())
             var iterator = started.stream.makeAsyncIterator()
             if let found = await iterator.next(), let found {
-                return (DiagEcho(listener: listener, port: found, flows: flows, heard: heard), attempt)
+                return (DiagEcho(listener: listener, port: found, seen: seen), attempt)
             }
             listener.cancel()
             try await Task.sleep(for: .milliseconds(25))
@@ -68,16 +71,16 @@ final class DiagEcho: Sendable {
     }
 
     func closeFlows() {
-        flows.withLock { for flow in $0 { flow.cancel() }; $0 = [] }
+        seen.flows.withLock { for flow in $0 { flow.cancel() }; $0 = [] }
     }
 
     /// Sends one datagram to `port` from a new connection and reports what became of it.
     static func ask(_ port: UInt16) async throws -> (state: String, local: UInt16, replied: Bool) {
         let connection = NWConnection(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port)!, using: .udp)
-        let replied = Mutex(false)
+        let seen = Seen()
         connection.start(queue: .global())
         connection.receiveMessage { data, _, _, _ in
-            if data != nil { replied.withLock { $0 = true } }
+            if data != nil { seen.replied.withLock { $0 = true } }
         }
         connection.send(content: Data("ping".utf8), completion: .contentProcessed { _ in })
         try await Task.sleep(for: .milliseconds(600))
@@ -85,7 +88,7 @@ final class DiagEcho: Sendable {
         if case .hostPort(_, let found)? = connection.currentPath?.localEndpoint { local = found.rawValue }
         let state = "\(connection.state)"
         connection.cancel()
-        return (state, local, replied.withLock { $0 })
+        return (state, local, seen.replied.withLock { $0 })
     }
 }
 
@@ -103,11 +106,11 @@ struct LeakedFlowTests {
         // A later fake is given the port that client used.
         let (second, tries) = try await DiagEcho.listen(on: NWEndpoint.Port(rawValue: before.local)!)
         let during = try await DiagEcho.ask(second.port)
-        let heardDuring = second.heard.withLock { $0 }
+        let heardDuring = second.seen.heard.withLock { $0 }
         first.closeFlows()
         try await Task.sleep(for: .milliseconds(300))
         let after = try await DiagEcho.ask(second.port)
-        Diag.log("leakedFlow[\(copy)] leaks=\(leaks) first=\(first.port) second=\(second.port) listenTries=\(tries) before=\(before) during=\(during) heardDuring=\(heardDuring) afterClosingFlows=\(after) heardAfter=\(second.heard.withLock { $0 })")
+        Diag.log("leakedFlow[\(copy)] leaks=\(leaks) first=\(first.port) second=\(second.port) listenTries=\(tries) before=\(before) during=\(during) heardDuring=\(heardDuring) afterClosingFlows=\(after) heardAfter=\(second.seen.heard.withLock { $0 })")
         first.listener.cancel()
         second.listener.cancel()
         second.closeFlows()
