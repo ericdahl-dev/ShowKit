@@ -3,7 +3,8 @@ import Foundation
 import MixerLink
 import Testing
 
-// DIAGNOSTICS ONLY (ShowRecorder #1215, #1248, #1249): never merge. Measures file descriptors while the fakes serve.
+// DIAGNOSTICS ONLY (ShowRecorder #1215, #1248, #1249): never merge. A synthetic load like ShowRecorder's old test run
+// (a main actor busy for about 30 s, a full thread pool), with many copies of the flaky tests and a dump when one fails.
 
 enum Diag {
     static func limit() -> UInt64 {
@@ -27,124 +28,137 @@ enum Diag {
     static func log(_ text: String) {
         fputs("[diag] \(text)\n", stderr)
     }
+
+    static let start = Date()
+    static var t: String { String(format: "t=%.1f", Date().timeIntervalSince(start)) }
+
+    static func summary(_ queries: [String]) -> String {
+        var counts: [String: Int] = [:]
+        for query in queries { counts[query, default: 0] += 1 }
+        return counts.sorted { $0.key < $1.key }.map { "\($0.key)x\($0.value)" }.joined(separator: " ")
+    }
+}
+
+@MainActor
+@Suite("Load: main actor")
+struct MainActorLoadTests {
+    @Test("Blocks the main actor for 10 ms", arguments: 0..<3000)
+    func block(_ index: Int) {
+        Thread.sleep(forTimeInterval: 0.01)
+    }
+}
+
+@Suite("Load: pool")
+struct PoolLoadTests {
+    @Test("Burns a pool thread for 400 ms", arguments: 0..<240)
+    func burn(_ index: Int) {
+        let end = Date().addingTimeInterval(0.4)
+        var x = 0.0
+        while Date() < end { x += sin(x + 1) }
+    }
 }
 
 @Suite("Diagnostics")
 struct DiagnosticsTests {
     @Test("fd sampler")
     func sampler() async throws {
-        Diag.log("limit=\(Diag.limit()) ncpu=\(ProcessInfo.processInfo.activeProcessorCount)")
+        Diag.log("limit=\(Diag.limit()) ncpu=\(ProcessInfo.processInfo.activeProcessorCount) \(Diag.t)")
         let thread = Thread {
-            let start = Date()
-            var peak = 0
             while true {
                 let (open, sockets) = Diag.fds()
-                if open > peak + 10 || Int(Date().timeIntervalSince(start)) % 5 == 0 {
-                    peak = max(peak, open)
-                    Diag.log("sample t=\(String(format: "%.1f", Date().timeIntervalSince(start))) open=\(open) sockets=\(sockets)")
-                }
-                Thread.sleep(forTimeInterval: 0.5)
+                Diag.log("sample \(Diag.t) open=\(open) sockets=\(sockets)")
+                Thread.sleep(forTimeInterval: 5)
             }
         }
         thread.start()
     }
-
-    @Test("WING knocks: descriptors per knock")
-    func wingKnocks() async throws {
-        let before = Diag.fds()
-        do {
-            let wing = try await FakeWing()
-            let driver = WingDriver(endpoint: MixerEndpoint(host: "127.0.0.1", port: wing.port), oscPort: wing.oscPort, timeout: .seconds(20))
-            var answered = 0
-            for _ in 0..<50 { if (try? await driver.identify()) != nil { answered += 1 } }
-            Diag.log("wingKnocks answered=\(answered)/50 before=\(before) after=\(Diag.fds())")
-        }
-        try await Task.sleep(for: .seconds(2))
-        Diag.log("wingKnocks 2 s after the fake and the driver went away: \(Diag.fds())")
-    }
-
-    @Test("X-Air drivers: descriptors per driver")
-    func xAirDrivers() async throws {
-        let before = Diag.fds()
-        do {
-            let mixer = try await FakeXAirMixer()
-            var answered = 0
-            for _ in 0..<50 {
-                let driver = XAirDriver(endpoint: MixerEndpoint(host: "127.0.0.1", port: mixer.port), timeout: .seconds(20))
-                if (try? await driver.identify()) != nil { answered += 1 }
-            }
-            Diag.log("xAirDrivers answered=\(answered)/50 before=\(before) after=\(Diag.fds())")
-        }
-        try await Task.sleep(for: .seconds(2))
-        Diag.log("xAirDrivers 2 s after the fake and the drivers went away: \(Diag.fds())")
-    }
-
-    @Test("Power off, then on at once")
-    func powerCycleAtOnce() async throws {
-        let mixer = try await FakeXAirMixer()
-        let driver = XAirDriver(endpoint: MixerEndpoint(host: "127.0.0.1", port: mixer.port), timeout: .seconds(20))
-        _ = try await driver.identify()
-        for cycle in 1...20 {
-            mixer.powerOff()
-            let start = ContinuousClock.now
-            let on = await withTaskGroup(of: Bool.self) { group in
-                group.addTask { (try? await mixer.powerOn()) != nil }
-                group.addTask { try? await Task.sleep(for: .seconds(15)); return false }
-                let first = await group.next() ?? false
-                group.cancelAll()
-                return first
-            }
-            Diag.log("powerCycleAtOnce cycle=\(cycle) on=\(on) after=\(ContinuousClock.now - start)")
-            if !on { break }
-            let again = XAirDriver(endpoint: MixerEndpoint(host: "127.0.0.1", port: mixer.port), timeout: .seconds(20))
-            Diag.log("powerCycleAtOnce cycle=\(cycle) identify=\((try? await again.identify()) != nil)")
-        }
-    }
 }
 
 @MainActor
-@Suite("Diagnostics, Link")
-struct DiagnosticsLinkTests {
-    @Test("The power-cycle test's steps after a connect that failed")
-    func powerCycleAfterFailedConnect() async throws {
+@Suite("Diagnostics: copies of the flaky tests")
+struct FlakyCopiesTests {
+    @Test("WING rename through the Link (#1248)", arguments: 0..<25)
+    func renameReachesTheLink(_ copy: Int) async throws {
+        let wing = try await FakeWing(WingLiveUpdatesTests.twoChannelWing())
+        let oscPort = wing.oscPort
+        let link = MixerLinkController(timeout: Loopback.replyTimeout, renewEvery: .milliseconds(100)) { endpoint, timeout in
+            WingDriver(endpoint: endpoint, oscPort: oscPort, timeout: timeout, rereadEvery: .zero)
+        }
+        let began = Diag.t
+        await link.connect(to: "127.0.0.1:\(wing.port)", usbChannelCount: 2)
+        let connected = link.sources.first?.name == "Kick"
+        if !connected {
+            Diag.log("rename[\(copy)] CONNECT FAILED began \(began) now \(Diag.t) ports=\(wing.port)/\(wing.oscPort) status=\(link.status) queries=\(Diag.summary(wing.queries))")
+        }
+        wing.rename(source: "LCL/1", to: "Kick In")
+        let renamed = await eventually(30) { link.sources.first?.name == "Kick In" }
+        if !renamed {
+            Diag.log("rename[\(copy)] NEVER RENAMED \(Diag.t) ports=\(wing.port)/\(wing.oscPort) status=\(link.status) sources=\(link.sources.map(\.name)) queries=\(Diag.summary(wing.queries)) fds=\(Diag.fds())")
+            let probe = WingDriver(endpoint: MixerEndpoint(host: "127.0.0.1", port: wing.port), oscPort: oscPort, timeout: .seconds(5))
+            let identity = try? await probe.identify()
+            let sources = try? await probe.sources(usbChannelCount: 2)
+            Diag.log("rename[\(copy)] fresh probe: identity=\(String(describing: identity)) sources=\(String(describing: sources?.map(\.name))) queries=\(Diag.summary(wing.queries))")
+        } else if !connected {
+            Diag.log("rename[\(copy)] came up later \(Diag.t)")
+        }
+        #expect(connected && renamed)
+    }
+
+    @Test("WING that answers no OSC: the Link comes up", arguments: 0..<25)
+    func linkUpWithGenericNames(_ copy: Int) async throws {
+        let wing = try await FakeWing(.init(answersOSC: false, unansweredKnocks: 3))
+        let oscPort = wing.oscPort
+        let link = MixerLinkController(timeout: .milliseconds(300), renewEvery: .milliseconds(100)) { endpoint, timeout in
+            WingDriver(endpoint: endpoint, oscPort: oscPort, timeout: timeout)
+        }
+        let began = Diag.t
+        await link.connect(to: "127.0.0.1:\(wing.port)", usbChannelCount: 48)
+        let up = await eventually(30) { link.identity != nil && link.sources.count == 48 }
+        if !up {
+            Diag.log("noOSC[\(copy)] NEVER UP began \(began) now \(Diag.t) ports=\(wing.port)/\(wing.oscPort) status=\(link.status) queries=\(Diag.summary(wing.queries)) fds=\(Diag.fds())")
+            let probe = WingDriver(endpoint: MixerEndpoint(host: "127.0.0.1", port: wing.port), oscPort: oscPort, timeout: .seconds(5))
+            let identity = try? await probe.identify()
+            Diag.log("noOSC[\(copy)] fresh probe: identity=\(String(describing: identity)) queries=\(Diag.summary(wing.queries))")
+            try? await Task.sleep(for: .seconds(3))
+            Diag.log("noOSC[\(copy)] 3 s later: status=\(link.status) queries=\(Diag.summary(wing.queries))")
+        }
+        #expect(up)
+    }
+
+    @Test("X-Air power cycle (#1215)", arguments: 0..<25)
+    func powerCycle(_ copy: Int) async throws {
         var state = FakeXAirMixer.State()
         state.channels[0] = .init(name: "Kick", color: 1)
         state.usbRouting = XAirDriverTests.defaultRouting
-        state.answers = false
         let mixer = try await FakeXAirMixer(state)
-        let link = MixerLinkController(timeout: .milliseconds(500), renewEvery: .milliseconds(100))
+        let link = MixerLinkController(timeout: Loopback.mixedTimeout, renewEvery: .milliseconds(100))
+        let began = Diag.t
         await link.connect(to: "127.0.0.1:\(mixer.port)", usbChannelCount: 18)
-        Diag.log("afterFailedConnect status=\(link.status) fds=\(Diag.fds())")
-        try await Task.sleep(for: .seconds(3))
-        Diag.log("afterFailedConnect 3 s of keepTrying: fds=\(Diag.fds())")
-        mixer.update { $0.answers = true }
+        let connected = link.sources[safe: 0]?.name == "Kick"
+        if !connected {
+            Diag.log("power[\(copy)] CONNECT FAILED began \(began) now \(Diag.t) port=\(mixer.port) status=\(link.status) queries=\(mixer.queries.count) last=\(mixer.queries.suffix(3))")
+        }
 
         mixer.powerOff()
-        _ = await eventually(30) { if case .down = link.status { true } else { false } }
+        let down = await eventually(30) { if case .down = link.status { true } else { false } }
         mixer.update { $0.channels[0].name = "Bass Drum" }
-        let start = ContinuousClock.now
+        let onStart = ContinuousClock.now
         let on = await withTaskGroup(of: Bool.self) { group in
             group.addTask { (try? await mixer.powerOn()) != nil }
-            group.addTask { try? await Task.sleep(for: .seconds(15)); return false }
+            group.addTask { try? await Task.sleep(for: .seconds(30)); return false }
             let first = await group.next() ?? false
             group.cancelAll()
             return first
         }
-        Diag.log("afterFailedConnect powerOn=\(on) after=\(ContinuousClock.now - start)")
-        let back = await eventually(20) { link.sources[safe: 0]?.name == "Bass Drum" }
-        Diag.log("afterFailedConnect back=\(back) status=\(link.status) fds=\(Diag.fds())")
-    }
-
-    @Test("A WING Link renewing every 100 ms: descriptors over 5 s")
-    func wingLinkRenewals() async throws {
-        let wing = try await FakeWing(WingLiveUpdatesTests.twoChannelWing())
-        let oscPort = wing.oscPort
-        let link = MixerLinkController(timeout: .seconds(10), renewEvery: .milliseconds(100)) { endpoint, timeout in
-            WingDriver(endpoint: endpoint, oscPort: oscPort, timeout: timeout, rereadEvery: .zero)
+        if !on || !connected || !down {
+            Diag.log("power[\(copy)] \(Diag.t) connected=\(connected) down=\(down) powerOn=\(on) after \(ContinuousClock.now - onStart) status=\(link.status)")
         }
-        let before = Diag.fds()
-        await link.connect(to: "127.0.0.1:\(wing.port)", usbChannelCount: 2)
-        try await Task.sleep(for: .seconds(5))
-        Diag.log("wingLinkRenewals status=\(link.status) knocks=\(wing.queries.filter { $0 == "WING?" }.count) before=\(before) after=\(Diag.fds())")
+        let back = await eventually(30) { link.sources[safe: 0]?.name == "Bass Drum" }
+        mixer.rename(channel: 2, to: "Snare")
+        let pushed = await eventually(30) { link.sources[safe: 1]?.name == "Snare" }
+        if !back || !pushed {
+            Diag.log("power[\(copy)] \(Diag.t) back=\(back) pushed=\(pushed) status=\(link.status) sources=\(link.sources.prefix(2).map(\.name)) queries=\(mixer.queries.count) last=\(mixer.queries.suffix(4)) fds=\(Diag.fds())")
+        }
+        #expect(connected && down && on && back && pushed)
     }
 }

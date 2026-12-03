@@ -127,6 +127,7 @@ final class FakeWing: Sendable {
             case .failed: ready.continuation.finish()
             default: break
             }
+            if case .ready = update {} else { fputs("[diag] WING listener \(String(describing: listener.port)): \(update)\n", stderr) }
         }
         listener.newConnectionHandler = { connection in
             connection.start(queue: .global())

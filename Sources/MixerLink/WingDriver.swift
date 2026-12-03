@@ -177,19 +177,33 @@ enum TextRequest {
         let finish: @Sendable ([UInt8]?) -> Void = { reply in
             waiting.withLock { $0.take() }?.resume(returning: reply)
         }
+        let trace = Mutex<[String]>([])
+        let t0 = ContinuousClock.now
+        let note: @Sendable (String) -> Void = { text in trace.withLock { $0.append("\(ContinuousClock.now - t0) \(text)") } }
+        connection.stateUpdateHandler = { note("state \($0)") }
         let reply = await withTaskCancellationHandler {
             await withCheckedContinuation { (continuation: CheckedContinuation<[UInt8]?, Never>) in
                 waiting.withLock { $0 = continuation }
-                connection.receiveMessage { data, _, _, _ in finish(data.map { Array($0) }) }
+                connection.receiveMessage { data, _, _, error in
+                    note("receive data=\(data?.count ?? -1) error=\(String(describing: error))")
+                    finish(data.map { Array($0) })
+                }
                 connection.start(queue: .global(qos: .userInitiated))
-                connection.send(content: Data(request), completion: .contentProcessed { _ in })
+                connection.send(content: Data(request), completion: .contentProcessed { note("sent error=\(String(describing: $0))") })
+                note("started")
                 Task {
+                    note("timeout task began")
                     try? await Task.sleep(for: timeout)
+                    note("timeout")
                     finish(nil)
                 }
             }
         } onCancel: {
+            note("cancel")
             finish(nil)
+        }
+        if reply == nil {
+            fputs("[diag] ask port=\(endpoint.port) timeout=\(timeout) nil after \(ContinuousClock.now - t0): \(trace.withLock { $0 })\n", stderr)
         }
         guard let reply else { throw .noReply(host: endpoint.host) }
         return reply

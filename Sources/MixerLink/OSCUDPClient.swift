@@ -2,6 +2,7 @@
 import Foundation
 import Network
 import OSC
+import Synchronization
 
 /// Sends OSC queries over UDP and matches replies to them by address.
 actor OSCUDPClient {
@@ -68,6 +69,7 @@ actor OSCUDPClient {
                     pending.append(Pending(id: id, address: replyAddress ?? message.address, continuation: continuation))
                     let connection = connection
                     connection.send(content: Data(message.encoded()), completion: .contentProcessed { [weak self] error in
+                        self?.diagNote("sent \(message.address) error=\(String(describing: error))")
                         guard let error, let self else { return }
                         // With the path, a send refused for Local Network access says so, not "join the Wi-Fi".
                         let problem = MixerLinkProblem(error, path: connection.currentPath, host: self.endpoint.host, port: self.endpoint.port)
@@ -97,6 +99,7 @@ actor OSCUDPClient {
         let connection = connection, generation = generation
         connection.stateUpdateHandler = { [weak self] state in
             guard let self else { return }
+            self.diagNote("state \(state) gen=\(generation)")
             switch state {
             case .waiting(let error):
                 // Waiting recovers by itself (the network comes back); fail requests meanwhile.
@@ -117,6 +120,7 @@ actor OSCUDPClient {
     private nonisolated func receive(on connection: NWConnection, generation: Int) {
         connection.receiveMessage { [weak self] data, _, _, error in
             guard let self else { return }
+            self.diagNote("receive data=\(data?.count ?? -1) error=\(String(describing: error))")
             if let data, let packet = try? OSCPacket(decoding: Array(data)) {
                 self.received.yield(packet.messages)
             }
@@ -139,7 +143,14 @@ actor OSCUDPClient {
         problem = nil
     }
 
+    private nonisolated let diagTrace = Mutex<[String]>([])
+    private nonisolated let diagStart = ContinuousClock.now
+    private nonisolated func diagNote(_ text: String) {
+        diagTrace.withLock { if $0.count < 40 { $0.append("\(ContinuousClock.now - diagStart) \(text)") } }
+    }
+
     private func deliver(_ messages: [OSCMessage]) {
+        diagNote("deliver \(messages.map(\.address))")
         for message in messages {
             // An XR18 echoes each set back with no arguments: that's never the reply to a query.
             guard !message.arguments.isEmpty, let index = pending.firstIndex(where: { $0.address == message.address }) else {
@@ -152,6 +163,7 @@ actor OSCUDPClient {
 
     private func fail(_ id: UUID, with problem: MixerLinkProblem) {
         guard let index = pending.firstIndex(where: { $0.id == id }) else { return }
+        fputs("[diag] osc fail port=\(endpoint.port) address=\(pending[index].address) problem=\(problem) state=\(connection.state) generation=\(generation) needsRebuild=\(needsRebuild) pending=\(pending.count) trace=\(diagTrace.withLock { $0 })\n", stderr)
         pending.remove(at: index).continuation.resume(throwing: problem)
     }
 
