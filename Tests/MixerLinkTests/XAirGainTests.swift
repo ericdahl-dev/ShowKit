@@ -1,3 +1,4 @@
+#if canImport(Network)
 import AutoGain
 @testable import MixerLink
 import OSC
@@ -642,3 +643,4 @@ struct XAirGainTests {
         #expect(abs((step.held[MixHold.Setting(channel: 1, parameter: .send(7))] ?? 0) - (-8.5 - moved)) < 1e-9)
     }
 }
+#endif

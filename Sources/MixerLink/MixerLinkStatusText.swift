@@ -1,3 +1,4 @@
+#if canImport(Network)
 import Foundation
 
 extension MixerLinkStatus {
@@ -63,3 +64,4 @@ extension MixerFamily {
         }
     }
 }
+#endif

@@ -1,3 +1,4 @@
+#if canImport(SwiftUI)
 import Appearance
 import MixerLink
 import Observation
@@ -462,3 +463,4 @@ extension MixerColor {
     }
     .padding()
 }
+#endif

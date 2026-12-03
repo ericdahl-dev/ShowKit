@@ -1,3 +1,4 @@
+#if canImport(Network)
 import Foundation
 
 /// The trim on each Mixer input's USB return, in dB (SoundcheckPlayer #76): on an X-Air, input channels 1-16
@@ -25,3 +26,4 @@ public protocol USBTrimControl: Sendable {
     /// Writes exactly the trims `trims` lists, nothing else.
     func setUSBTrims(_ trims: USBReturnTrims) async
 }
+#endif

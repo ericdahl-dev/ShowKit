@@ -1,3 +1,4 @@
+#if canImport(Network)
 import AutoGain
 import Foundation
 import MixerLink
@@ -64,3 +65,4 @@ struct MixerLinkTelemetryTests {
         #expect(sent == [.mixerLinkConnected(mixerFamily: "xAir"), .mixerLinkConnected(mixerFamily: "xAir")])
     }
 }
+#endif

@@ -1,3 +1,4 @@
+#if canImport(AVFoundation)
 @testable import BroadcastWave
 import Foundation
 import Testing
@@ -78,3 +79,4 @@ struct StemFileTests {
         #expect(throws: (any Error).self) { try StemFile.inspect(folder.appending(path: "missing.wav")) }
     }
 }
+#endif

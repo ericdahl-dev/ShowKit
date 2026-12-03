@@ -1,3 +1,4 @@
+#if canImport(AVFoundation)
 import AVFoundation
 @testable import BroadcastWave
 import Foundation
@@ -196,3 +197,4 @@ extension UnreadableStemResumeTests {
         #expect(file.fileFormat.sampleRate == 44_100)
     }
 }
+#endif

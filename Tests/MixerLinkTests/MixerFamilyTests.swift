@@ -1,3 +1,4 @@
+#if canImport(Network)
 import MixerLink
 import OSC
 import Testing
@@ -87,3 +88,4 @@ struct MixerFamilyTests {
     }
 }
 
+#endif

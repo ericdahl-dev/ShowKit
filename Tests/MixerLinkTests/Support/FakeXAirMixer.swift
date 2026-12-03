@@ -1,3 +1,4 @@
+#if canImport(Network)
 import Foundation
 import Network
 import OSC
@@ -355,3 +356,4 @@ final class FakeXAirMixer: Sendable {
         }
     }
 }
+#endif

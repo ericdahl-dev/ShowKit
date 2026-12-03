@@ -1,3 +1,4 @@
+#if canImport(Network)
 import Network
 @testable import MixerLink
 import Testing
@@ -71,3 +72,4 @@ struct MixerLinkProblemTests {
         #expect(MixerLinkProblem.invalidAddress("xr18..local").message == "\"xr18..local\" isn't a valid Mixer address. Enter its IP address, such as 192.168.1.20, or its name, such as xr18.local.")
     }
 }
+#endif

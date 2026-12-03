@@ -1,3 +1,4 @@
+#if canImport(Network)
 import Foundation
 import MixerLink
 import Testing
@@ -47,3 +48,4 @@ struct MixerGainControlTests {
         #expect(link.gainControl == nil)
     }
 }
+#endif

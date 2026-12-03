@@ -1,3 +1,4 @@
+#if canImport(Network)
 @testable import MixerLink
 import OSC
 import Testing
@@ -19,3 +20,4 @@ struct OSCUDPClientOrderTests {
         #expect(names == (1...300).map { "Take \($0)" })
     }
 }
+#endif

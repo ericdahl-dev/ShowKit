@@ -1,3 +1,4 @@
+#if canImport(Network)
 import OSC
 import Synchronization
 
@@ -135,3 +136,4 @@ public final class X32Driver: MixerDriver {
         }
     }
 }
+#endif

@@ -1,3 +1,4 @@
+#if canImport(Network)
 import AutoGain
 import MixerLink
 import Synchronization
@@ -96,3 +97,4 @@ struct StubGainControl: GainControl {
     }
     func undo(_ step: GainStep) async throws(MixerLinkProblem) {}
 }
+#endif

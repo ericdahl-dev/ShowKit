@@ -1,3 +1,4 @@
+#if canImport(SwiftUI)
 import Testing
 @testable import Meters
 
@@ -11,3 +12,4 @@ struct MeterGridTests {
         #expect(MeterGrid.fraction(forDbfs: 6) == 1)
     }
 }
+#endif

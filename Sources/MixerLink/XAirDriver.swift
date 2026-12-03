@@ -1,3 +1,4 @@
+#if canImport(Network)
 import OSC
 import Synchronization
 
@@ -143,3 +144,4 @@ public final class XAirDriver: MixerDriver {
         }
     }
 }
+#endif

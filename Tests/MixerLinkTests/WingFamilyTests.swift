@@ -1,3 +1,4 @@
+#if canImport(Network)
 import MixerLink
 import OSC
 import Testing
@@ -112,3 +113,4 @@ struct WingDriverTests {
         #expect(wing.queries == ["WING?"])
     }
 }
+#endif

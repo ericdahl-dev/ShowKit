@@ -1,3 +1,4 @@
+#if canImport(Network)
 import Foundation
 @testable import MixerLink
 import Network
@@ -35,3 +36,4 @@ struct OSCUDPClientRecoveryTests {
         #expect(reply.address == "/xinfo")
     }
 }
+#endif

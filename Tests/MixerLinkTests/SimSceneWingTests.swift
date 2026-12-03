@@ -1,3 +1,4 @@
+#if canImport(Network)
 import Foundation
 import MixerLink
 import Testing
@@ -50,3 +51,4 @@ struct SimSceneWingTests {
         #expect(throws: SimScene.UnreadKey.self) { try SimScene.wing(json: Data(json.utf8)) }
     }
 }
+#endif

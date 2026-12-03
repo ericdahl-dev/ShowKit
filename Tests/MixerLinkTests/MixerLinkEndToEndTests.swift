@@ -1,3 +1,4 @@
+#if canImport(Network)
 import Foundation
 import MixerLink
 import Testing
@@ -29,3 +30,4 @@ struct MixerLinkEndToEndTests {
         #expect(await eventually(30) { link.sources[safe: 1]?.name == "Snare" })
     }
 }
+#endif

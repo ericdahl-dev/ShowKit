@@ -1,3 +1,4 @@
+#if canImport(AVFoundation)
 @testable import BroadcastWave
 import Foundation
 import Testing
@@ -111,3 +112,4 @@ struct StemReadTests {
         try writer.finalize()
     }
 }
+#endif

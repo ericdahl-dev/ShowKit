@@ -1,3 +1,4 @@
+#if canImport(Network)
 import Foundation
 import OSC
 
@@ -159,3 +160,4 @@ extension ScanRange {
         }
     }
 }
+#endif

@@ -1,3 +1,4 @@
+#if canImport(Network)
 import AutoGain
 import Foundation
 import MixerLink
@@ -564,3 +565,4 @@ struct MixerSessionTests {
         var value: Int { lock.withLock { count } }
     }
 }
+#endif

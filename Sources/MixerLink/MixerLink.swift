@@ -1,3 +1,4 @@
+#if canImport(Network)
 import Foundation
 
 /// Where a Mixer listens for OSC. Each family has its own port (`MixerFamily.probe`): X-Air mixers use UDP 10024, the
@@ -207,3 +208,4 @@ public struct MixerColor: Equatable, Sendable {
         self.init(hue: Hue(rawValue: clamped % 8) ?? .off, inverted: clamped >= 8)
     }
 }
+#endif

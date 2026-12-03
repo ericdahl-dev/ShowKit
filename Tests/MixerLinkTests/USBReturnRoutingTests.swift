@@ -1,3 +1,4 @@
+#if canImport(Network)
 import Foundation
 import Testing
 
@@ -69,3 +70,4 @@ struct USBReturnRoutingTests {
         #expect(try await driver.usbReturns() == read)
     }
 }
+#endif

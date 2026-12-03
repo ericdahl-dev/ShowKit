@@ -1,3 +1,4 @@
+#if canImport(Network)
 import Foundation
 @testable import MixerLink
 import Testing
@@ -75,3 +76,4 @@ struct MixerScanTests {
         #expect(MixerScanner.defaultPorts == MixerFamily.probes.map(\.port))
     }
 }
+#endif

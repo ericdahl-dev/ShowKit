@@ -1,3 +1,4 @@
+#if canImport(Network)
 import Foundation
 import OSC
 
@@ -207,3 +208,4 @@ enum SimScene {
         }
     }
 }
+#endif

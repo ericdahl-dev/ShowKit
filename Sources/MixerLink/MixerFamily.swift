@@ -1,3 +1,4 @@
+#if canImport(Network)
 import Foundation
 import OSC
 import Synchronization
@@ -135,3 +136,4 @@ extension MixerFamily {
         return .xAir
     }
 }
+#endif

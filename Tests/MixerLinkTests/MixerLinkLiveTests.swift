@@ -1,3 +1,4 @@
+#if canImport(Network)
 import MixerLink
 import Testing
 
@@ -120,3 +121,4 @@ struct MixerLinkLiveTests {
         #expect(link.host == "10.0.0.21")
     }
 }
+#endif

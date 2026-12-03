@@ -1,3 +1,4 @@
+#if canImport(Network)
 import Foundation
 
 /// Which Mixer inputs take their signal from USB instead of their preamp (SoundcheckPlayer #8): on an X-Air, input
@@ -84,3 +85,4 @@ public protocol USBReturnControl: Sendable {
     /// Writes exactly the inputs `routing` lists, nothing else.
     func setUSBReturns(_ routing: USBReturnRouting) async
 }
+#endif
