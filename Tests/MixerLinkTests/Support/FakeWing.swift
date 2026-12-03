@@ -129,10 +129,14 @@ final class FakeWing: Sendable {
             }
             if case .ready = update {} else { fputs("[diag] WING listener \(String(describing: listener.port)): \(update)\n", stderr) }
         }
-        listener.newConnectionHandler = { connection in
+        listener.newConnectionHandler = { [listener] connection in
+            let port = listener.port?.rawValue ?? 0
+            DiagFlows.note(port, "new \(connection.endpoint)")
+            connection.stateUpdateHandler = { DiagFlows.note(port, "state \(connection.endpoint) \($0)") }
             connection.start(queue: .global())
             @Sendable func serve() {
                 connection.receiveMessage { data, _, _, error in
+                    DiagFlows.note(port, "recv \(connection.endpoint) data=\(data?.count ?? -1) error=\(String(describing: error))")
                     guard error == nil, let data else { return }
                     if let reply = answer(data) {
                         deliver { connection.send(content: reply, completion: .contentProcessed { _ in }) }
@@ -147,5 +151,18 @@ final class FakeWing: Sendable {
         guard let port = await iterator.next() else { throw CancellationError() }
         return (listener, port)
     }
+}
+
+/// DIAGNOSTICS: what each fake WING listener saw, by its port.
+enum DiagFlows {
+    static let all = Mutex<[UInt16: [String]]>([:])
+    static let start = ContinuousClock.now
+    static func note(_ port: UInt16, _ text: String) {
+        all.withLock { $0[port, default: []].append("\(ContinuousClock.now - start) \(text)") }
+    }
+    static func dump(_ port: UInt16, containing text: String) -> [String] {
+        all.withLock { ($0[port] ?? []).filter { $0.contains(text) } }
+    }
+    static func count(_ port: UInt16) -> Int { all.withLock { $0[port]?.count ?? 0 } }
 }
 #endif

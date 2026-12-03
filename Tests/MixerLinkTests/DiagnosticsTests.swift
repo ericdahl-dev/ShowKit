@@ -19,61 +19,42 @@ enum Diag {
     }
 }
 
-@Suite("Diagnostics: port census")
-struct PortCensusTests {
-    @Test("Listener ports against client local ports")
-    func census() async throws {
+@Suite("Diagnostics: fresh reads")
+struct FreshReadsTests {
+    /// `idle` clients stay connected to each WING's OSC port without sending, as in the census.
+    @Test("A new driver reads one Source from a fake WING, many times", arguments: [0, 20])
+    func freshReads(idle: Int) async throws {
         var wings: [FakeWing] = []
-        for _ in 0..<150 { wings.append(try await FakeWing(WingLiveUpdatesTests.twoChannelWing())) }
-        var listenerPorts: [UInt16: Int] = [:]   // port -> index of its WING
-        for (index, wing) in wings.enumerated() {
-            listenerPorts[wing.port] = index
-            listenerPorts[wing.oscPort] = index
-        }
-        Diag.log("census: \(wings.count) WINGs, \(listenerPorts.count) distinct listener ports, range \(listenerPorts.keys.min() ?? 0)...\(listenerPorts.keys.max() ?? 0)")
-
-        // Clients as OSCUDPClient makes them, each to some WING's OSC port, kept open.
-        var clients: [(connection: NWConnection, wing: Int)] = []
-        for index in 0..<3000 {
-            let wing = index % wings.count
-            let connection = NWConnection(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: wings[wing].oscPort)!, using: .udp)
-            connection.start(queue: .global(qos: .userInitiated))
-            clients.append((connection, wing))
-        }
-        try await Task.sleep(for: .seconds(5))
-        var clientPorts: [UInt16: Int] = [:]
-        var unknown = 0, onAListener = 0, onItsOwnWing = 0, onItsOwnDestination = 0
-        var hit: Set<Int> = []
-        for client in clients {
-            guard let port = Diag.localPort(client.connection) else { unknown += 1; continue }
-            clientPorts[port, default: 0] += 1
-            if let wing = listenerPorts[port] {
-                onAListener += 1
-                hit.insert(wing)
-                if wing == client.wing { onItsOwnWing += 1 }
-                if port == wings[client.wing].oscPort { onItsOwnDestination += 1 }
+        for _ in 0..<40 { wings.append(try await FakeWing(WingLiveUpdatesTests.twoChannelWing())) }
+        var clients: [NWConnection] = []
+        for wing in wings {
+            for _ in 0..<idle {
+                let connection = NWConnection(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: wing.oscPort)!, using: .udp)
+                connection.start(queue: .global(qos: .userInitiated))
+                clients.append(connection)
             }
         }
-        let shared = clientPorts.values.filter { $0 > 1 }.count
-        Diag.log("census: clients=\(clients.count) noLocalPort=\(unknown) distinctClientPorts=\(clientPorts.count) portsSharedByClients=\(shared) clientsOnAListenerPort=\(onAListener) onItsOwnWing=\(onItsOwnWing) onItsOwnDestination=\(onItsOwnDestination) range \(clientPorts.keys.min() ?? 0)...\(clientPorts.keys.max() ?? 0)")
-
-        // Does a WING whose port a client also has still hear a new client? Against WINGs no client landed on.
-        func heard(_ indexes: [Int]) async -> (knocks: Int, osc: Int, of: Int) {
-            var knocks = 0, osc = 0
-            for index in indexes {
-                let wing = wings[index]
-                let driver = WingDriver(endpoint: MixerEndpoint(host: "127.0.0.1", port: wing.port), oscPort: wing.oscPort, timeout: .seconds(3))
-                if (try? await driver.identify()) != nil { knocks += 1 }
-                if let sources = try? await driver.sources(usbChannelCount: 1), sources.first?.name == "Kick" { osc += 1 }
+        try await Task.sleep(for: .seconds(2))
+        var reads = 0, failed = 0
+        func heard(_ wing: FakeWing) -> Int { wing.queries.filter { $0 == "/io/out/USB/1/grp" }.count }
+        for round in 1...25 {
+            for (index, wing) in wings.enumerated() {
+                let driver = WingDriver(endpoint: MixerEndpoint(host: "127.0.0.1", port: wing.port), oscPort: wing.oscPort, timeout: .seconds(2))
+                let before = heard(wing)
+                reads += 1
+                let first = (try? await driver.sources(usbChannelCount: 1))?.first?.name
+                guard first != "Kick" else { continue }
+                failed += 1
+                let afterFirst = heard(wing)
+                let again = (try? await driver.sources(usbChannelCount: 1))?.first?.name
+                let afterAgain = heard(wing)
+                let other = WingDriver(endpoint: MixerEndpoint(host: "127.0.0.1", port: wing.port), oscPort: wing.oscPort, timeout: .seconds(2))
+                let fresh = (try? await other.sources(usbChannelCount: 1))?.first?.name
+                let last = DiagFlows.all.withLock { Array(($0[wing.oscPort] ?? []).suffix(14)) }
+                Diag.log("fresh[idle=\(idle)] FAILED round=\(round) wing=\(index) oscPort=\(wing.oscPort) heardFirst=\(afterFirst - before) sameDriverAgain=\(again ?? "nil") heardAgain=\(afterAgain - afterFirst) newDriver=\(fresh ?? "nil") flows=\(DiagFlows.count(wing.oscPort)) last=\(last)")
             }
-            return (knocks, osc, indexes.count)
         }
-        let hitList = Array(hit.sorted().prefix(40))
-        let clear = Array((0..<wings.count).filter { !hit.contains($0) }.prefix(40))
-        let heardHit = await heard(hitList)
-        Diag.log("census: WINGs sharing a port with a client: \(hit.count); heard \(heardHit)")
-        let heardClear = await heard(clear)
-        Diag.log("census: WINGs sharing none: \(wings.count - hit.count); heard \(heardClear)")
-        for client in clients { client.connection.cancel() }
+        Diag.log("fresh[idle=\(idle)] reads=\(reads) failed=\(failed)")
+        for client in clients { client.cancel() }
     }
 }

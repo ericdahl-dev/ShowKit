@@ -99,7 +99,7 @@ actor OSCUDPClient {
         let connection = connection, generation = generation
         connection.stateUpdateHandler = { [weak self] state in
             guard let self else { return }
-            self.diagNote("state \(state) gen=\(generation)")
+            self.diagNote("state \(state) gen=\(generation) local=\(String(describing: connection.currentPath?.localEndpoint))")
             switch state {
             case .waiting(let error):
                 // Waiting recovers by itself (the network comes back); fail requests meanwhile.
