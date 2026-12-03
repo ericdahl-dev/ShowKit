@@ -61,6 +61,11 @@ public struct InputSwitchRecord: Codable, Equatable, Sendable {
         return (try? encoder.encode(self)) ?? Data()
     }
 
+    // Stubs so the tests build and fail on what they check.
+    public var unconfirmed: USBReturnRouting { USBReturnRouting() }
+    public var confirmedUSBChannels: [Int] { [] }
+    public var hasUnconfirmedUSB: Bool { false }
+
     /// Whether nothing was changed, so there is nothing to put back.
     public var isEmpty: Bool { change.isEmpty && trimChange.isEmpty }
 

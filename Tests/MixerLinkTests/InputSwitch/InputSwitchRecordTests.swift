@@ -23,6 +23,25 @@ enum StoredBySoundcheckPlayer {
         """.utf8)
 }
 
+/// Restore records as SoundcheckPlayer stores them since its #136 (at 77b642c), which added `unconfirmed`: the inputs
+/// of the switch the Mixer hasn't read back. Encoded the same way as the ones above, on Linux, not taken from a device.
+enum StoredSinceConfirmed {
+    /// An X-Air switch of channels 1-4 and the aux return, as stored before the write: none of it confirmed yet.
+    static let xAirBeforeWrite = Data("""
+        {"read":{"channels":{"1":false,"12":false,"6":false,"4":false,"14":false,"9":false,"8":false,"16":false,"7":false,"3":false,"10":false,"13":false,"15":false,"11":false,"5":false,"2":false},"auxReturn":false},"host":"192.168.1.1","change":{"channels":{"1":true,"2":true,"3":true,"4":true},"auxReturn":true},"trimChange":{"channels":{}},"readTrims":{"channels":{}},"unconfirmed":{"channels":{"2":true,"1":true,"3":true,"4":true},"auxReturn":true}}
+        """.utf8)
+
+    /// The same switch as stored after a read-back that didn't show channel 3 or the aux return on USB.
+    static let xAirAfterReadBack = Data("""
+        {"read":{"auxReturn":false,"channels":{"14":false,"7":false,"16":false,"5":false,"6":false,"15":false,"1":false,"3":false,"13":false,"9":false,"12":false,"11":false,"4":false,"2":false,"8":false,"10":false}},"host":"192.168.1.1","trimChange":{"channels":{}},"change":{"auxReturn":true,"channels":{"2":true,"4":true,"1":true,"3":true}},"readTrims":{"channels":{}},"unconfirmed":{"auxReturn":true,"channels":{"3":true}}}
+        """.utf8)
+
+    /// An X32 switch of inputs 1-16 whose block 9-16 didn't read back: its 8 inputs are unconfirmed.
+    static let x32AfterReadBack = Data("""
+        {"readTrims":{"channels":{}},"trimChange":{"channels":{}},"change":{"channels":{"5":true,"2":true,"9":true,"10":true,"12":true,"7":true,"13":true,"16":true,"15":true,"8":true,"1":true,"4":true,"14":true,"6":true,"11":true,"3":true},"inputBlocks":{"banks":{"0":16,"1":17},"table":"IN"}},"read":{"channels":{"1":false,"12":false,"24":false,"10":false,"21":false,"3":false,"27":false,"13":false,"32":false,"22":false,"8":false,"17":false,"16":false,"14":false,"11":false,"15":false,"23":false,"7":false,"4":false,"30":false,"19":false,"6":false,"29":false,"9":false,"26":false,"25":false,"20":false,"28":false,"18":false,"31":false,"5":false,"2":false},"inputBlocks":{"banks":{"1":5,"3":3,"0":4,"2":2},"table":"IN"}},"unconfirmed":{"channels":{"16":true,"12":true,"11":true,"15":true,"13":true,"9":true,"14":true,"10":true}},"host":"10.0.0.5"}
+        """.utf8)
+}
+
 private let onPreamps = USBReturnRouting(channels: Dictionary(uniqueKeysWithValues: (1...16).map { ($0, false) }), auxReturn: false)
 
 private func x32Read(_ banks: [Int], table: X32InputBlocks.Table = .record) -> USBReturnRouting {
@@ -62,14 +81,14 @@ struct InputSwitchRecordStoredTests {
         #expect(record.read.inputBlocks == nil)
     }
 
-    @Test("What the module stores loads again, under the same five names today's SoundcheckPlayer reads")
+    @Test("What the module stores loads again, under the same six names today's SoundcheckPlayer reads")
     func roundTrip() throws {
         let read = x32Read([4, 5, 2, 3])
         let record = InputSwitchRecord(host: "10.0.0.5", read: read, change: read.switchingOn(usbChannels: Set(1...12)))
         let stored = record.stored()
         #expect(InputSwitchRecord(stored: stored) == record)
         let names = try #require(JSONSerialization.jsonObject(with: stored) as? [String: Any]).keys
-        #expect(Set(names) == ["host", "read", "change", "readTrims", "trimChange"])
+        #expect(Set(names) == ["host", "read", "change", "readTrims", "trimChange", "unconfirmed"])
     }
 
     @Test("Bytes that aren't a record load as nothing")
@@ -175,5 +194,65 @@ struct InputSwitchRecordBytesTests {
         let read = x32Read([4, 5, 2, 3])
         let record = InputSwitchRecord(host: "10.0.0.5", read: read, change: read.switchingOn(usbChannels: Set(1...28)))
         #expect((1...20).allSatisfy { _ in record.stored() == record.stored() })
+    }
+}
+
+@Suite("The Restore record: what the Mixer confirmed (SoundcheckPlayer #124, #136)")
+struct InputSwitchRecordConfirmedTests {
+    @Test("A record stored before there was 'unconfirmed' loads as it was shown then: all of its switch on USB")
+    func olderRecordsAreAllConfirmed() throws {
+        let xAir = try #require(InputSwitchRecord(stored: StoredBySoundcheckPlayer.xAir))
+        #expect(xAir.unconfirmed.isEmpty)
+        #expect(xAir.confirmedUSBChannels == [1, 2, 4, 17, 18], "the aux return is USB Channels 17-18")
+        #expect(!xAir.hasUnconfirmedUSB)
+        let x32 = try #require(InputSwitchRecord(stored: StoredBySoundcheckPlayer.x32))
+        #expect(x32.confirmedUSBChannels == Array(1...16) && !x32.hasUnconfirmedUSB)
+        let beforeTrims = try #require(InputSwitchRecord(stored: StoredBySoundcheckPlayer.beforeTrims))
+        #expect(beforeTrims.confirmedUSBChannels == [1, 2] && !beforeTrims.hasUnconfirmedUSB)
+    }
+
+    @Test("A record stored before the write, by today's SoundcheckPlayer, claims nothing on USB")
+    func storedBeforeWrite() throws {
+        let record = try #require(InputSwitchRecord(stored: StoredSinceConfirmed.xAirBeforeWrite))
+        #expect(record.change == USBReturnRouting(channels: [1: true, 2: true, 3: true, 4: true], auxReturn: true))
+        #expect(record.unconfirmed == record.change)
+        #expect(record.confirmedUSBChannels == [])
+        #expect(record.hasUnconfirmedUSB)
+    }
+
+    @Test("A record stored after the read-back names only what the Mixer confirmed")
+    func storedAfterReadBack() throws {
+        let xAir = try #require(InputSwitchRecord(stored: StoredSinceConfirmed.xAirAfterReadBack))
+        #expect(xAir.unconfirmed == USBReturnRouting(channels: [3: true], auxReturn: true))
+        #expect(xAir.confirmedUSBChannels == [1, 2, 4])
+        #expect(xAir.hasUnconfirmedUSB)
+        let x32 = try #require(InputSwitchRecord(stored: StoredSinceConfirmed.x32AfterReadBack))
+        #expect(x32.confirmedUSBChannels == Array(1...8))
+        #expect(Set(x32.unconfirmed.channels.keys) == Set(9...16))
+        #expect(x32.change.inputBlocks == X32InputBlocks(table: .record, banks: [0: 16, 1: 17]))
+        // Restore doesn't read what is unconfirmed: it puts back all of the change.
+        #expect(x32.sourcesToRestore.inputBlocks == X32InputBlocks(table: .record, banks: [0: 4, 1: 5]))
+    }
+
+    @Test("What is unconfirmed is stored and loads again")
+    func roundTrip() {
+        let record = InputSwitchRecord(stored: StoredSinceConfirmed.xAirAfterReadBack)
+        #expect(record.flatMap { InputSwitchRecord(stored: $0.stored()) } == record)
+        #expect(record?.unconfirmed.isEmpty == false)
+    }
+
+    @Test("A merge keeps what the earlier switch left unconfirmed")
+    func mergeKeepsUnconfirmed() throws {
+        let earlier = try #require(InputSwitchRecord(stored: StoredSinceConfirmed.xAirAfterReadBack))
+        let second = InputSwitchRecord(host: "192.168.1.1", read: onPreamps, change: USBReturnRouting(channels: [5: true]))
+        let merged = try second.merged(into: earlier).get()
+        #expect(merged.unconfirmed == USBReturnRouting(channels: [3: true], auxReturn: true))
+        #expect(merged.confirmedUSBChannels == [1, 2, 4, 5])
+    }
+
+    @Test("Inputs put back on their preamps are never named as on USB")
+    func onlyInputsPutOnUSB() {
+        let record = InputSwitchRecord(host: "fake", read: onPreamps, change: USBReturnRouting(channels: [1: true, 2: false], auxReturn: false))
+        #expect(record.confirmedUSBChannels == [1])
     }
 }
