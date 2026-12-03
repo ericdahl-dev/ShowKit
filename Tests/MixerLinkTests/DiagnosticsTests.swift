@@ -1,78 +1,75 @@
 #if canImport(Network)
 import Foundation
 import MixerLink
+import Network
 import Testing
 
-// DIAGNOSTICS ONLY (ShowRecorder #1215): never merge. Red/green check of the fake X-Air listening again on its port.
+// DIAGNOSTICS ONLY (ShowRecorder #1248): never merge. Which fake WINGs stop hearing a new driver while many client
+// connections are open, and what is special about them.
 
 enum Diag {
     static func log(_ text: String) {
         fputs("[diag] \(text)\n", stderr)
     }
-}
 
-@MainActor
-@Suite("Load: main actor")
-struct MainActorLoadTests {
-    @Test("Blocks the main actor for 10 ms", arguments: 0..<1)
-    func block(_ index: Int) {
-        Thread.sleep(forTimeInterval: 0.01)
+    static func localPort(_ connection: NWConnection) -> UInt16? {
+        if case .hostPort(_, let port)? = connection.currentPath?.localEndpoint { return port.rawValue }
+        return nil
     }
 }
 
-@Suite("Load: pool")
-struct PoolLoadTests {
-    @Test("Burns a pool thread for 400 ms", arguments: 0..<1)
-    func burn(_ index: Int) {
-        let end = Date().addingTimeInterval(0.4)
-        var x = 0.0
-        while Date() < end { x += sin(x + 1) }
-    }
-}
+@Suite("Diagnostics: census 2")
+struct Census2Tests {
+    @Test("Every fake WING is asked by a new driver while idle clients stay open", arguments: [20, 0])
+    func census(idle: Int) async throws {
+        var wings: [FakeWing] = []
+        for _ in 0..<150 { wings.append(try await FakeWing(WingLiveUpdatesTests.twoChannelWing())) }
+        var listenerPorts: [UInt16: String] = [:]
+        for (index, wing) in wings.enumerated() {
+            listenerPorts[wing.port] = "knock\(index)"
+            listenerPorts[wing.oscPort] = "osc\(index)"
+        }
+        var clients: [(connection: NWConnection, wing: Int)] = []
+        for index in 0..<(idle * wings.count) {
+            let wing = index % wings.count
+            let connection = NWConnection(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: wings[wing].oscPort)!, using: .udp)
+            connection.start(queue: .global(qos: .userInitiated))
+            clients.append((connection, wing))
+        }
+        try await Task.sleep(for: .seconds(5))
 
-@MainActor
-@Suite("Diagnostics: power cycle at once")
-struct PowerCycleAtOnceTests {
-    /// The planned regression test. Odd copies listen once only, as the fake did before; a failed listen then throws
-    /// here where the old fake waited forever.
-    @Test("Late answers on their way at power-off", arguments: 0..<24)
-    func lateAnswers(_ copy: Int) async throws {
-        var state = FakeXAirMixer.State()
-        state.channels[0] = .init(name: "Kick", color: 1)
-        state.usbRouting = XAirDriverTests.defaultRouting
-        state.diagListenAttempts = copy % 2 == 0 ? 200 : 1
-        let mixer = try await FakeXAirMixer(state)
-        let link = MixerLinkController(timeout: .milliseconds(300), renewEvery: .milliseconds(100))
-        await link.connect(to: "127.0.0.1:\(mixer.port)", usbChannelCount: 18)
-        let up = await eventually(30) { link.sources[safe: 0]?.name == "Kick" }
-        mixer.update { $0.replyDelay = 0.8 }
-        let down = await eventually(30) { if case .down = link.status { true } else { false } }
-        mixer.powerOff()
-        mixer.update { $0.replyDelay = 0; $0.channels[0].name = "Bass Drum" }
-        var on = true
-        do { try await mixer.powerOn() } catch { on = false }
-        let back = on ? await eventually(30) { link.sources[safe: 0]?.name == "Bass Drum" } : false
-        Diag.log("lateAnswers[\(copy)] retries=\(copy % 2 == 0) up=\(up) down=\(down) powerOn=\(on) back=\(back)")
-    }
+        var byPort: [UInt16: [Int]] = [:]   // local port -> indexes into clients
+        var states: [String: Int] = [:]
+        for (index, client) in clients.enumerated() {
+            states["\(client.connection.state)", default: 0] += 1
+            if let port = Diag.localPort(client.connection) { byPort[port, default: []].append(index) }
+        }
+        Diag.log("census2[idle=\(idle)] clients=\(clients.count) states=\(states) distinctLocalPorts=\(byPort.count)")
+        var special: Set<Int> = []
+        for (port, indexes) in byPort where indexes.count > 1 || listenerPorts[port] != nil {
+            let targets = Set(indexes.map { clients[$0].wing })
+            special.formUnion(targets)
+            let detail = indexes.prefix(4).map { "\(clients[$0].connection.state) path=\(String(describing: clients[$0].connection.currentPath?.status)) local=\(String(describing: clients[$0].connection.currentPath?.localEndpoint)) remote=\(String(describing: clients[$0].connection.currentPath?.remoteEndpoint))" }
+            Diag.log("census2[idle=\(idle)] local port \(port) used by \(indexes.count) clients to WINGs \(targets.sorted()) (their OSC ports \(targets.sorted().map { wings[$0].oscPort })); also a listener: \(listenerPorts[port] ?? "no"); \(detail)")
+        }
 
-    /// The new test's body. Odd copies listen once only, as the fake did before.
-    @Test("First connect failed, the Link keeps trying", arguments: 0..<24)
-    func connectFailed(_ copy: Int) async throws {
-        var state = FakeXAirMixer.State()
-        state.channels[0] = .init(name: "Kick", color: 1)
-        state.usbRouting = XAirDriverTests.defaultRouting
-        state.answers = false
-        state.diagListenAttempts = copy % 2 == 0 ? 200 : 1
-        let mixer = try await FakeXAirMixer(state)
-        let link = MixerLinkController(timeout: .seconds(1), renewEvery: .milliseconds(100))
-        await link.connect(to: "127.0.0.1:\(mixer.port)", usbChannelCount: 18)
-        _ = await eventually(30) { if case .down = link.status { true } else { false } }
-        mixer.powerOff()
-        mixer.update { $0.answers = true }
-        var on = true
-        do { try await mixer.powerOn() } catch { on = false }
-        let back = on ? await eventually(30) { link.sources[safe: 0]?.name == "Kick" } : false
-        Diag.log("connectFailed[\(copy)] retries=\(copy % 2 == 0) powerOn=\(on) back=\(back)")
+        var deaf: [Int] = []
+        for (index, wing) in wings.enumerated() {
+            let driver = WingDriver(endpoint: MixerEndpoint(host: "127.0.0.1", port: wing.port), oscPort: wing.oscPort, timeout: .seconds(3))
+            let knock = (try? await driver.identify()) != nil
+            let heardBefore = wing.queries.filter { $0 == "/io/out/USB/1/grp" }.count
+            let name = (try? await driver.sources(usbChannelCount: 1))?.first?.name
+            guard !knock || name != "Kick" else { continue }
+            deaf.append(index)
+            let heard = wing.queries.filter { $0 == "/io/out/USB/1/grp" }.count - heardBefore
+            let again = (try? await driver.sources(usbChannelCount: 1))?.first?.name
+            let other = WingDriver(endpoint: MixerEndpoint(host: "127.0.0.1", port: wing.port), oscPort: wing.oscPort, timeout: .seconds(3))
+            let fresh = (try? await other.sources(usbChannelCount: 1))?.first?.name
+            let flows = DiagFlows.all.withLock { Array(($0[wing.oscPort] ?? []).suffix(10)) }
+            Diag.log("census2[idle=\(idle)] DEAF wing=\(index) ports=\(wing.port)/\(wing.oscPort) special=\(special.contains(index)) knock=\(knock) name=\(name ?? "nil") heardByFake=\(heard) sameDriverAgain=\(again ?? "nil") newDriver=\(fresh ?? "nil") flows=\(flows)")
+        }
+        Diag.log("census2[idle=\(idle)] deaf=\(deaf) special=\(special.sorted())")
+        for client in clients { client.connection.cancel() }
     }
 }
 #endif
