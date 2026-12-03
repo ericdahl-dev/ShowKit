@@ -8,7 +8,7 @@ Moved here from ShowRecorder's `Packages/ShowRecorderKit` with its git history (
 |---|---|
 | AudioIO, CoreAudioIO | The audio I/O boundary (and a fake device for tests); Core Audio devices on macOS |
 | BroadcastWave | Broadcast WAV Stem files |
-| OSC, MixerLink, AutoGain | Open Sound Control, the Mixer Link drivers (X Air, X32, WING), auto-gain |
+| OSC, MixerLink, AutoGain | Open Sound Control, the Mixer Link drivers (X Air, X32, WING), switching a Mixer's inputs to USB and back (`InputSwitch`), auto-gain |
 | Telemetry | Crash reports and usage events, with no SDKs (each app adds its own sinks) |
 | Destinations, TakeFile, Shows | The Device and Drive, `Take.json`, and reading Shows and Takes (including opening one to play back, and where its Marker jumps and skips land) |
 | Appearance | System, Dark and Sunlight: the colors of each, and the SwiftUI pieces that apply them |
