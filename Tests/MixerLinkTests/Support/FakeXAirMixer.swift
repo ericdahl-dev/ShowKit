@@ -45,7 +45,8 @@ final class FakeXAirMixer: Sendable {
         var answers = true
         /// DIAGNOSTICS: seconds each reply is held before it is sent.
         var replyDelay: TimeInterval = 0
-        var diagRefusesLateFlows = true
+        var diagRefusesLateFlows = false
+        var diagListenAttempts = 200
         /// When false, mute, fader and input source queries go unanswered (older firmware, say).
         var answersMixState = true
         /// When true, faders are reported as integers instead of floats.
@@ -155,7 +156,7 @@ final class FakeXAirMixer: Sendable {
                 return (listener, found)
             }
             listener.cancel()
-            if attempt >= 200 || Task.isCancelled { throw CancellationError() }
+            if attempt >= responder.state.withLock({ $0.diagListenAttempts }) || Task.isCancelled { throw CancellationError() }
             try await Task.sleep(for: .milliseconds(25))
         }
     }
