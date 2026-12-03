@@ -75,14 +75,14 @@ final class DiagEcho: Sendable {
     }
 
     /// Sends one datagram to `port` from a new connection and reports what became of it.
-    static func ask(_ port: UInt16) async throws -> (state: String, local: UInt16, replied: Bool) {
+    static func ask(_ port: UInt16, sends: Bool = true) async throws -> (state: String, local: UInt16, replied: Bool) {
         let connection = NWConnection(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port)!, using: .udp)
         let seen = Seen()
         connection.start(queue: .global())
         connection.receiveMessage { data, _, _, _ in
             if data != nil { seen.replied.withLock { $0 = true } }
         }
-        connection.send(content: Data("ping".utf8), completion: .contentProcessed { _ in })
+        if sends { connection.send(content: Data("ping".utf8), completion: .contentProcessed { _ in }) }
         try await Task.sleep(for: .milliseconds(600))
         var local: UInt16 = 0
         if case .hostPort(_, let found)? = connection.currentPath?.localEndpoint { local = found.rawValue }
@@ -94,26 +94,32 @@ final class DiagEcho: Sendable {
 
 @Suite("Diagnostics: leaked flow")
 struct LeakedFlowTests {
-    @Test("A listener on a port that an unclosed flow elsewhere still names as its remote", arguments: 0..<12)
+    static let variants = ["firstClosed", "firstClientSilent", "probeSilent", "waits5s"]
+
+    @Test("A listener on a port that a client of another listener used", arguments: 0..<12)
     func leakedFlow(_ copy: Int) async throws {
-        let leaks = copy % 2 == 0
+        let variant = Self.variants[copy % 4]
         let (first, _) = try await DiagEcho.listen()
-        let before = try await DiagEcho.ask(first.port)   // its client is closed; `first` keeps the flow, as the fakes do
-        if !leaks {
+        let before = try await DiagEcho.ask(first.port, sends: variant != "firstClientSilent")
+        if variant == "firstClosed" {
             first.closeFlows()
-            try await Task.sleep(for: .milliseconds(300))
+            first.listener.cancel()
+            try await Task.sleep(for: .milliseconds(500))
         }
-        // A later fake is given the port that client used.
         let (second, tries) = try await DiagEcho.listen(on: NWEndpoint.Port(rawValue: before.local)!)
-        let during = try await DiagEcho.ask(second.port)
-        let heardDuring = second.seen.heard.withLock { $0 }
-        first.closeFlows()
-        try await Task.sleep(for: .milliseconds(300))
-        let after = try await DiagEcho.ask(second.port)
-        Diag.log("leakedFlow[\(copy)] leaks=\(leaks) first=\(first.port) second=\(second.port) listenTries=\(tries) before=\(before) during=\(during) heardDuring=\(heardDuring) afterClosingFlows=\(after) heardAfter=\(second.seen.heard.withLock { $0 })")
+        if variant == "waits5s" { try await Task.sleep(for: .seconds(5)) }
+        let during = try await DiagEcho.ask(second.port, sends: variant != "probeSilent")
+        let again = try await DiagEcho.ask(second.port)
+        // What the fix would do: listen somewhere else.
+        let (third, _) = try await DiagEcho.listen()
+        let moved = try await DiagEcho.ask(third.port)
+        Diag.log("leak3[\(copy)] \(variant) first=\(first.port) second=\(second.port) third=\(third.port) listenTries=\(tries) before=\(before) during=\(during) again=\(again) moved=\(moved) heard=\(second.seen.heard.withLock { $0 })")
         first.listener.cancel()
         second.listener.cancel()
+        third.listener.cancel()
+        first.closeFlows()
         second.closeFlows()
+        third.closeFlows()
     }
 }
 #endif
