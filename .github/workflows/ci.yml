@@ -34,6 +34,7 @@ jobs:
         run: |
           xcodebuild -version
           swift --version
+          echo "ulimit -n: $(ulimit -n) hard: $(ulimit -Hn)"; sysctl hw.ncpu kern.maxfilesperproc; launchctl limit maxfiles || true
 
       # Until the shared modules move in (#3) the repo holds no package, and there is nothing to test.
       - name: Package tests

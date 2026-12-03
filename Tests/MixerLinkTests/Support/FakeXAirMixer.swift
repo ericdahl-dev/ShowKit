@@ -125,6 +125,10 @@ final class FakeXAirMixer: Sendable {
         let ready = AsyncStream<UInt16>.makeStream()
         listener.stateUpdateHandler = { [listener] update in
             if case .ready = update, let port = listener.port?.rawValue { ready.continuation.yield(port) }
+            switch update {
+            case .failed(let error), .waiting(let error): fputs("[diag] X-Air listener on \(port): \(update) \(error)\n", stderr)
+            default: break
+            }
         }
         listener.newConnectionHandler = { connection in
             connection.start(queue: .global())
