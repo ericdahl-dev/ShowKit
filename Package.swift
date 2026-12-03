@@ -17,6 +17,8 @@ let package = Package(
         .library(name: "Destinations", targets: ["Destinations"]),
         .library(name: "TakeFile", targets: ["TakeFile"]),
         .library(name: "Shows", targets: ["Shows"]),
+        .library(name: "Appearance", targets: ["Appearance"]),
+        .library(name: "Meters", targets: ["Meters"]),
     ],
     targets: [
         // The audio I/O boundary and a fake device. No platform audio frameworks.
@@ -40,6 +42,10 @@ let package = Package(
         .target(name: "TakeFile", dependencies: ["Destinations"]),
         // Reading Shows and Takes from their folders on the Device or the Drive, and opening a Take to play it back.
         .target(name: "Shows", dependencies: ["Destinations", "TakeFile", "BroadcastWave"]),
+        // How the apps look: System, Dark and Sunlight, and the colors of each, with the SwiftUI pieces that apply them.
+        .target(name: "Appearance"),
+        // The level meters: each channel's peak and VU reading, the lane layout, and the meter grid view (SwiftUI).
+        .target(name: "Meters", dependencies: ["Appearance", "MixerLink"]),
         .testTarget(name: "AudioIOTests", dependencies: ["AudioIO"]),
         .testTarget(name: "BroadcastWaveTests", dependencies: ["BroadcastWave"]),
         .testTarget(name: "OSCTests", dependencies: ["OSC"]),
@@ -49,5 +55,7 @@ let package = Package(
         .testTarget(name: "TelemetryTests", dependencies: ["Telemetry"]),
         .testTarget(name: "DestinationsTests", dependencies: ["Destinations"]),
         .testTarget(name: "ShowsTests", dependencies: ["Shows", "TakeFile", "BroadcastWave", "Destinations"]),
+        .testTarget(name: "AppearanceTests", dependencies: ["Appearance"]),
+        .testTarget(name: "MetersTests", dependencies: ["Meters"]),
     ]
 )
