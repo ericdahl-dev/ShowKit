@@ -466,3 +466,50 @@ struct InputSwitchX32Tests {
         #expect(store.stored == nil)
     }
 }
+
+/// What the module tells the adapter it makes: whether a Mixer that switches in blocks may be asked for.
+@MainActor
+@Suite("Input Switch: when a Mixer that switches in blocks may be asked for")
+struct InputSwitchAsksForBlocksTests {
+    let store = InMemoryInputSwitchStore()
+
+    /// Every "may blocks be asked for" the module handed its adapter factory, in order.
+    final class Asked { var blocks: [Bool] = [] }
+    let asked = Asked()
+
+    func inputSwitch(_ mixer: InMemoryMixer, blocks: Bool) -> InputSwitch {
+        let inputs = InputSwitch(host: "fake", store: store, pause: .zero, mixerAsking: { [asked] _, blocks in
+            asked.blocks.append(blocks)
+            return mixer
+        })
+        inputs.switchesBlocks = blocks
+        return inputs
+    }
+
+    @Test("Not where the app doesn't offer blocks and nothing is pending")
+    func notOffered() async {
+        _ = await inputSwitch(InMemoryMixer.xAir(), blocks: false).plan(usbChannels: [1])
+        #expect(asked.blocks == [false])
+    }
+
+    @Test("Where the app offers blocks")
+    func offered() async {
+        let inputs = inputSwitch(InMemoryMixer.x32(), blocks: true)
+        _ = await inputs.plan(usbChannels: [1])
+        _ = await inputs.capabilities()
+        #expect(asked.blocks == [true, true])
+    }
+
+    @Test("And, offered or not, while a record with blocks waits for its Restore; not for a record without")
+    func pendingBlocks() async {
+        store.stored = StoredBySoundcheckPlayer.x32
+        let withBlocks = inputSwitch(InMemoryMixer.x32(banks: [16, 17, 2, 3]), blocks: false)
+        #expect(await withBlocks.restore() == .confirmed)
+        #expect(asked.blocks == [true])
+
+        store.stored = StoredBySoundcheckPlayer.beforeTrims
+        let without = inputSwitch(InMemoryMixer.xAir(sources: USBReturnRouting(channels: [1: true, 2: true])), blocks: false)
+        _ = await without.restore()
+        #expect(asked.blocks == [true, false])
+    }
+}

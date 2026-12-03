@@ -103,6 +103,12 @@ public final class InputSwitch {
         pending = store.load().flatMap(InputSwitchRecord.init(stored:))
     }
 
+    /// Stub so the tests build and fail on what they check.
+    convenience init(host: String?, store: any InputSwitchStore, attempts: Int = 3, pause: Duration = .milliseconds(150),
+                     mixerAsking: @escaping (String, Bool) -> any InputSwitchMixer) {
+        self.init(host: host, store: store, attempts: attempts, pause: pause) { mixerAsking($0, false) }
+    }
+
     /// The address of a different Mixer than `host` with a Restore still pending. A switch here would be merged under
     /// that address and never restored, so none is made until that Mixer is restored or forgotten.
     public var otherMixerPending: String? {
