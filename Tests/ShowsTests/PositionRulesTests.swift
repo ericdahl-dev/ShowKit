@@ -152,6 +152,41 @@ struct PositionRulesTests {
         }
     }
 
+    /// One Play row: the length and the position in seconds, and where Play starts, in seconds.
+    struct PlayRow: CustomTestStringConvertible, Sendable {
+        let label: String
+        var length: Double = 60
+        let at: Double
+        let starts: Double
+        var testDescription: String { label }
+    }
+
+    static let playRows: [PlayRow] = [
+        PlayRow(label: "at the start", at: 0, starts: 0),
+        PlayRow(label: "mid-Take: where it is", at: 30, starts: 30),
+        PlayRow(label: "near the end: where it is", at: 59.5, starts: 59.5),
+        PlayRow(label: "at the end: over from 0", at: 60, starts: 0),
+        PlayRow(label: "past the length: over from 0", at: 70, starts: 0),
+        PlayRow(label: "before the start: from 0", at: -3, starts: 0),
+        PlayRow(label: "zero length", length: 0, at: 0, starts: 0),
+        PlayRow(label: "zero length, past it", length: 0, at: 5, starts: 0),
+    ]
+
+    @Test("Play starts where the position is, or over from 0 at or past the end", arguments: playRows, rates)
+    func playStart(row: PlayRow, rate: Double) {
+        func frames(_ seconds: Double) -> Int { Int(seconds * rate) }
+        let rules = PositionRules(lengthFrames: frames(row.length), sampleRate: rate, markers: [frames(20)])
+        #expect(rules.playStart(from: frames(row.at)) == frames(row.starts))
+    }
+
+    @Test("Play one frame before the end plays on from there")
+    func playStartLastFrame() {
+        let rules = PositionRules(lengthFrames: 1_000, sampleRate: 48_000)
+        #expect(rules.playStart(from: 999) == 999)
+        #expect(rules.playStart(from: .max) == 0)
+        #expect(rules.playStart(from: .min) == 0)
+    }
+
     @Test("From a ShowRecorder Take: its rate and its operator's Markers only")
     func fromTake() {
         var metadata = TakeMetadata(show: "S", take: 1, startedAt: Date(timeIntervalSince1970: 0), sampleRate: 44_100,
