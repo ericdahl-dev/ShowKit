@@ -79,7 +79,7 @@ extension Loopback {
             connection.stateUpdateHandler = { state in
                 switch state {
                 case .ready: states.continuation.yield(true)
-                case .waiting, .failed, .cancelled: states.continuation.yield(false)
+                case .waiting, .failed: states.continuation.yield(false)
                 default: break
                 }
             }
