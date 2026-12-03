@@ -60,6 +60,11 @@ final class FakeXAirMixer: Sendable {
         /// X32 only: `/config/routing/CARD/…` and `/config/routing/IN/…`, one number per block of 8 (nil: no answer).
         var cardBlocks: [Int32]?
         var inputBlocks: [Int32]?
+        /// X32 only: `/config/routing/routswitch`, the desk's Record/Play switch: 0 when its inputs take the IN table, 1
+        /// when they take the PLAY table (nil: no answer, as firmware from before the switch).
+        var routingSwitch: Int32?
+        /// X32 only: `/config/routing/PLAY/…`, one number per block of 8 inputs (nil: no answer).
+        var playBlocks: [Int32]?
         /// X32 only: `/-ha/NN/index`, the preamp behind each channel (-1: none). Default: channel n on preamp n-1.
         var headampOfChannel: [Int32] = Array(0..<32)
         /// X32 only: `/headamp/NNN/gain` as OSC floats.
@@ -98,6 +103,10 @@ final class FakeXAirMixer: Sendable {
             state.hasAuxReturn = false
             state.cardBlocks = [0, 1, 2, 3]
             state.inputBlocks = [0, 1, 2, 3]
+            // The Record/Play switch on Record, and the Play table on CARD1-8 … CARD25-32. That the card is a real
+            // desk's default for Play is taken from other software's notes, not read from a desk.
+            state.routingSwitch = 0
+            state.playBlocks = [16, 17, 18, 19]
             return state
         }
     }
@@ -301,10 +310,16 @@ final class FakeXAirMixer: Sendable {
                 case let p where p.count == 3 && p[0] == "-ha" && p[2] == "index" && state.inputSourceField == "source":
                     guard let index = Int(p[1]), state.headampOfChannel.indices.contains(index) else { return nil }
                     return OSCMessage(query.address, [.int(state.headampOfChannel[index])])
-                case let p where p.count == 4 && p[0] == "config" && p[1] == "routing" && (p[2] == "CARD" || p[2] == "IN"):
-                    guard let blocks = p[2] == "CARD" ? state.cardBlocks : state.inputBlocks,
-                          let index = FakeXAirMixer.blockNames.firstIndex(of: p[3]) else { return nil }
+                case let p where p.count == 4 && p[0] == "config" && p[1] == "routing" && ["CARD", "IN", "PLAY"].contains(p[2]):
+                    let table: [Int32]? = switch p[2] {
+                    case "CARD": state.cardBlocks
+                    case "IN": state.inputBlocks
+                    default: state.playBlocks
+                    }
+                    guard let blocks = table, let index = FakeXAirMixer.blockNames.firstIndex(of: p[3]) else { return nil }
                     return OSCMessage(query.address, [.int(blocks[index])])
+                case ["config", "routing", "routswitch"]:
+                    return state.routingSwitch.map { OSCMessage(query.address, [.int($0)]) }
                 case let p where p.count == 3 && p[0] == "config" && (p[1] == "chlink" || p[1] == "linkcfg"):
                     // Stereo links and what they link (`/config/linkcfg/preamp` on the X-Air, `hadly` on the X32): off
                     // unless a test sets them.
