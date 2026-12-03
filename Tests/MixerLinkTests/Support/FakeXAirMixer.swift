@@ -43,6 +43,8 @@ final class FakeXAirMixer: Sendable {
         var auxReturn = Channel(name: "", color: 0)
         /// When false, the mixer receives queries but never answers.
         var answers = true
+        /// DIAGNOSTICS: seconds each reply is held before it is sent.
+        var replyDelay: TimeInterval = 0
         /// When false, mute, fader and input source queries go unanswered (older firmware, say).
         var answersMixState = true
         /// When true, faders are reported as integers instead of floats.
@@ -263,7 +265,14 @@ final class FakeXAirMixer: Sendable {
                     }
                     if echo { connection.send(content: Data(OSCMessage(message.address).encoded()), completion: .contentProcessed { _ in }) }
                 } else if let data, let query = try? OSCMessage(decoding: Array(data)), let reply = reply(to: query) {
-                    connection.send(content: Data(reply.encoded()), completion: .contentProcessed { _ in })
+                    let delay = state.withLock { $0.replyDelay }
+                    if delay > 0 {
+                        DispatchQueue.global().asyncAfter(deadline: .now() + delay) {
+                            connection.send(content: Data(reply.encoded()), completion: .contentProcessed { _ in })
+                        }
+                    } else {
+                        connection.send(content: Data(reply.encoded()), completion: .contentProcessed { _ in })
+                    }
                 }
                 serve(connection)
             }

@@ -1,3 +1,4 @@
+#if canImport(Network)
 import Darwin
 import Foundation
 import MixerLink
@@ -19,42 +20,95 @@ enum Diag {
     }
 }
 
-@Suite("Diagnostics: fresh reads")
-struct FreshReadsTests {
-    /// `idle` clients stay connected to each WING's OSC port without sending, as in the census.
-    @Test("A new driver reads one Source from a fake WING, many times", arguments: [0, 20])
-    func freshReads(idle: Int) async throws {
-        var wings: [FakeWing] = []
-        for _ in 0..<40 { wings.append(try await FakeWing(WingLiveUpdatesTests.twoChannelWing())) }
-        var clients: [NWConnection] = []
-        for wing in wings {
-            for _ in 0..<idle {
-                let connection = NWConnection(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: wing.oscPort)!, using: .udp)
-                connection.start(queue: .global(qos: .userInitiated))
-                clients.append(connection)
-            }
+@MainActor
+@Suite("Diagnostics: a reply that comes after the wait")
+struct LateReplyTests {
+    @Test("WING knock answered late, then asked again", arguments: 0..<5)
+    func wingKnockLate(_ copy: Int) async throws {
+        let wing = try await FakeWing(WingLiveUpdatesTests.twoChannelWing())
+        wing.update { $0.knockReplyDelay = 0.6 }
+        let quick = WingDriver(endpoint: MixerEndpoint(host: "127.0.0.1", port: wing.port), oscPort: wing.oscPort, timeout: .milliseconds(200))
+        let first = (try? await quick.identify()) != nil
+        try await Task.sleep(for: .seconds(1))   // the late reply has gone out to a closed port
+        wing.update { $0.knockReplyDelay = 0 }
+        var later: [Bool] = []
+        for _ in 0..<5 {
+            let patient = WingDriver(endpoint: MixerEndpoint(host: "127.0.0.1", port: wing.port), oscPort: wing.oscPort, timeout: .seconds(3))
+            later.append((try? await patient.identify()) != nil)
         }
-        try await Task.sleep(for: .seconds(2))
-        var reads = 0, failed = 0
-        func heard(_ wing: FakeWing) -> Int { wing.queries.filter { $0 == "/io/out/USB/1/grp" }.count }
-        for round in 1...25 {
-            for (index, wing) in wings.enumerated() {
-                let driver = WingDriver(endpoint: MixerEndpoint(host: "127.0.0.1", port: wing.port), oscPort: wing.oscPort, timeout: .seconds(2))
-                let before = heard(wing)
-                reads += 1
-                let first = (try? await driver.sources(usbChannelCount: 1))?.first?.name
-                guard first != "Kick" else { continue }
-                failed += 1
-                let afterFirst = heard(wing)
-                let again = (try? await driver.sources(usbChannelCount: 1))?.first?.name
-                let afterAgain = heard(wing)
-                let other = WingDriver(endpoint: MixerEndpoint(host: "127.0.0.1", port: wing.port), oscPort: wing.oscPort, timeout: .seconds(2))
-                let fresh = (try? await other.sources(usbChannelCount: 1))?.first?.name
-                let last = DiagFlows.all.withLock { Array(($0[wing.oscPort] ?? []).suffix(14)) }
-                Diag.log("fresh[idle=\(idle)] FAILED round=\(round) wing=\(index) oscPort=\(wing.oscPort) heardFirst=\(afterFirst - before) sameDriverAgain=\(again ?? "nil") heardAgain=\(afterAgain - afterFirst) newDriver=\(fresh ?? "nil") flows=\(DiagFlows.count(wing.oscPort)) last=\(last)")
-            }
+        let flows = DiagFlows.all.withLock { $0[wing.port] ?? [] }
+        Diag.log("wingKnockLate[\(copy)] first=\(first) later=\(later) knocksHeard=\(wing.queries.filter { $0 == "WING?" }.count) flows=\(flows)")
+        #expect(later.allSatisfy { $0 })
+    }
+
+    @Test("WING Link whose first knock is answered late", arguments: 0..<5)
+    func wingLinkLate(_ copy: Int) async throws {
+        let wing = try await FakeWing(WingLiveUpdatesTests.twoChannelWing())
+        wing.update { $0.knockReplyDelay = 0.8 }
+        let oscPort = wing.oscPort
+        let link = MixerLinkController(timeout: .milliseconds(300), renewEvery: .milliseconds(100)) { endpoint, timeout in
+            WingDriver(endpoint: endpoint, oscPort: oscPort, timeout: timeout, rereadEvery: .zero)
         }
-        Diag.log("fresh[idle=\(idle)] reads=\(reads) failed=\(failed)")
-        for client in clients { client.cancel() }
+        await link.connect(to: "127.0.0.1:\(wing.port)", usbChannelCount: 2)
+        let atOnce = link.status
+        try await Task.sleep(for: .seconds(1))
+        wing.update { $0.knockReplyDelay = 0 }
+        let up = await eventually(15) { link.sources.first?.name == "Kick" }
+        Diag.log("wingLinkLate[\(copy)] atOnce=\(atOnce) up=\(up) status=\(link.status) knocksHeard=\(wing.queries.filter { $0 == "WING?" }.count)")
+        #expect(up)
+    }
+
+    @Test("X-Air answered late, then asked again", arguments: 0..<5)
+    func xAirLate(_ copy: Int) async throws {
+        let mixer = try await FakeXAirMixer()
+        mixer.update { $0.replyDelay = 0.6 }
+        var first = false
+        do {
+            let quick = XAirDriver(endpoint: MixerEndpoint(host: "127.0.0.1", port: mixer.port), timeout: .milliseconds(200))
+            first = (try? await quick.identify()) != nil
+        }
+        try await Task.sleep(for: .seconds(1))
+        mixer.update { $0.replyDelay = 0 }
+        var later: [Bool] = []
+        for _ in 0..<5 {
+            let patient = XAirDriver(endpoint: MixerEndpoint(host: "127.0.0.1", port: mixer.port), timeout: .seconds(3))
+            later.append((try? await patient.identify()) != nil)
+        }
+        Diag.log("xAirLate[\(copy)] first=\(first) later=\(later) heard=\(mixer.queries.count)")
+        #expect(later.allSatisfy { $0 })
+    }
+
+    @Test("X-Air Link whose first answers come late, then the power cycle", arguments: 0..<5)
+    func xAirLinkLate(_ copy: Int) async throws {
+        var state = FakeXAirMixer.State()
+        state.channels[0] = .init(name: "Kick", color: 1)
+        state.usbRouting = XAirDriverTests.defaultRouting
+        state.replyDelay = 0.8
+        let mixer = try await FakeXAirMixer(state)
+        let link = MixerLinkController(timeout: .milliseconds(300), renewEvery: .milliseconds(100))
+        await link.connect(to: "127.0.0.1:\(mixer.port)", usbChannelCount: 18)
+        let atOnce = link.status
+        try await Task.sleep(for: .seconds(1))
+        mixer.update { $0.replyDelay = 0 }
+        let up = await eventually(15) { link.sources[safe: 0]?.name == "Kick" }
+        Diag.log("xAirLinkLate[\(copy)] atOnce=\(atOnce) up=\(up) status=\(link.status) heard=\(mixer.queries.count)")
+
+        // The power cycle test's steps, with the Link down at power-off as in run 43502838420.
+        mixer.update { $0.replyDelay = 0.8 }
+        try await Task.sleep(for: .seconds(1))
+        let before = link.status
+        mixer.powerOff()
+        mixer.update { $0.replyDelay = 0; $0.channels[0].name = "Bass Drum" }
+        let on = await withTaskGroup(of: Bool.self) { group in
+            group.addTask { (try? await mixer.powerOn()) != nil }
+            group.addTask { try? await Task.sleep(for: .seconds(20)); return false }
+            let first = await group.next() ?? false
+            group.cancelAll()
+            return first
+        }
+        let back = await eventually(15) { link.sources[safe: 0]?.name == "Bass Drum" }
+        Diag.log("xAirLinkLate[\(copy)] beforePowerOff=\(before) powerOn=\(on) back=\(back) status=\(link.status)")
+        #expect(up && on && back)
     }
 }
+#endif

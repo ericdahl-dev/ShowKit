@@ -20,6 +20,8 @@ final class FakeWing: Sendable {
         var answersOSC = true
         /// Knocks still to go unanswered, as on a starved CI runner where the answer comes after the wait (#1223).
         var unansweredKnocks = 0
+        /// DIAGNOSTICS: seconds each knock reply is held before it is sent.
+        var knockReplyDelay: TimeInterval = 0
         /// OSC replies still to drop: each query is logged but gets no answer (#1223).
         var droppedOSCReplies = 0
     }
@@ -52,7 +54,10 @@ final class FakeWing: Sendable {
     init(_ initial: State = State()) async throws {
         let box = Box(initial)
         self.box = box
-        let (knock, port) = try await Self.listen { data in
+        let (knock, port) = try await Self.listen(deliver: { send in
+            let delay = box.state.withLock { $0.knockReplyDelay }
+            if delay > 0 { DispatchQueue.global().asyncAfter(deadline: .now() + delay) { send() } } else { send() }
+        }) { data in
             let text = String(decoding: data, as: UTF8.self)
             return box.state.withLock { state in
                 state.queries.append(text)
