@@ -117,23 +117,44 @@ final class FakeXAirMixer: Sendable {
     deinit { listener.withLock { $0?.cancel() } }
 
     /// Opens a loopback UDP listener on `port` that answers with `responder`, and returns it with its port.
+    ///
+    /// A listen that fails is tried again. Right after `powerOff()`, with a Link still asking, the port is often still
+    /// taken (EADDRINUSE) for a moment; this used to wait for a `.ready` that never came, which hung the whole test run
+    /// (ShowRecorder #1215).
     private static func listen(on port: NWEndpoint.Port, responder: Responder) async throws -> (NWListener, UInt16) {
-        let parameters = NWParameters.udp
-        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: port)
-        parameters.allowLocalEndpointReuse = true
-        let listener = try NWListener(using: parameters)
-        let ready = AsyncStream<UInt16>.makeStream()
-        listener.stateUpdateHandler = { [listener] update in
-            if case .ready = update, let port = listener.port?.rawValue { ready.continuation.yield(port) }
+        var failure: NWError?
+        for _ in 0..<listenTries {
+            let parameters = NWParameters.udp
+            parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: port)
+            parameters.allowLocalEndpointReuse = true
+            let listener = try NWListener(using: parameters)
+            let started = AsyncStream<Result<UInt16, NWError>>.makeStream()
+            listener.stateUpdateHandler = { [listener] update in
+                switch update {
+                case .ready: if let port = listener.port?.rawValue { started.continuation.yield(.success(port)) }
+                case .failed(let error), .waiting(let error): started.continuation.yield(.failure(error))
+                default: break
+                }
+            }
+            listener.newConnectionHandler = { connection in
+                connection.start(queue: .global())
+                responder.serve(connection)
+            }
+            listener.start(queue: .global())
+            var iterator = started.stream.makeAsyncIterator()
+            switch await iterator.next() {
+            case .success(let port)?: return (listener, port)
+            case .failure(let error)?: failure = error
+            case nil: break   // the test was canceled
+            }
+            listener.cancel()
+            try await Task.sleep(for: .milliseconds(25))
         }
-        listener.newConnectionHandler = { connection in
-            connection.start(queue: .global())
-            responder.serve(connection)
-        }
-        listener.start(queue: .global())
-        var iterator = ready.stream.makeAsyncIterator()
-        return (listener, await iterator.next() ?? 0)
+        throw failure ?? NWError.posix(.ETIMEDOUT)
     }
+
+    /// How many times a listen is tried, 25 ms apart: 10 s in all. One more try was enough in every run seen.
+    private static let listenTries = 400
 
     /// Switches the Mixer off, as a power cycle does: nothing listens on its port any more. (On loopback macOS doesn't
     /// report the bounce to the Link's connection, so this doesn't make it fail; `OSCUDPClientRecoveryTests` covers that.)
