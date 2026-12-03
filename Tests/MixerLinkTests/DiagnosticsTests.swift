@@ -2,74 +2,115 @@
 import Foundation
 import MixerLink
 import Network
+import Synchronization
 import Testing
 
-// DIAGNOSTICS ONLY (ShowRecorder #1248): never merge. Which fake WINGs stop hearing a new driver while many client
-// connections are open, and what is special about them.
+// DIAGNOSTICS ONLY (ShowRecorder #1248): never merge. Does a flow that a listener never closed make a later listener
+// on that flow's remote port unreachable?
 
 enum Diag {
     static func log(_ text: String) {
         fputs("[diag] \(text)\n", stderr)
     }
+}
 
-    static func localPort(_ connection: NWConnection) -> UInt16? {
-        if case .hostPort(_, let port)? = connection.currentPath?.localEndpoint { return port.rawValue }
-        return nil
+/// A loopback UDP listener that answers every datagram and, like the fakes, keeps the flows it accepted.
+final class DiagEcho: Sendable {
+    let listener: NWListener
+    let port: UInt16
+    let flows: Mutex<[NWConnection]>
+    let heard: Mutex<Int>
+
+    init(listener: NWListener, port: UInt16, flows: Mutex<[NWConnection]>, heard: Mutex<Int>) {
+        self.listener = listener
+        self.port = port
+        self.flows = flows
+        self.heard = heard
+    }
+
+    static func listen(on port: NWEndpoint.Port = .any) async throws -> (echo: DiagEcho, tries: Int) {
+        for attempt in 1...200 {
+            let parameters = NWParameters.udp
+            parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: port)
+            let listener = try NWListener(using: parameters)
+            let flows = Mutex<[NWConnection]>([])
+            let heard = Mutex(0)
+            let started = AsyncStream<UInt16?>.makeStream()
+            listener.stateUpdateHandler = { [listener] update in
+                switch update {
+                case .ready: started.continuation.yield(listener.port?.rawValue)
+                case .failed, .waiting: started.continuation.yield(nil)
+                default: break
+                }
+            }
+            listener.newConnectionHandler = { connection in
+                flows.withLock { $0.append(connection) }
+                connection.start(queue: .global())
+                @Sendable func serve() {
+                    connection.receiveMessage { data, _, _, error in
+                        guard error == nil, let data else { return }
+                        heard.withLock { $0 += 1 }
+                        connection.send(content: data, completion: .contentProcessed { _ in })
+                        serve()
+                    }
+                }
+                serve()
+            }
+            listener.start(queue: .global())
+            var iterator = started.stream.makeAsyncIterator()
+            if let found = await iterator.next(), let found {
+                return (DiagEcho(listener: listener, port: found, flows: flows, heard: heard), attempt)
+            }
+            listener.cancel()
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        throw CancellationError()
+    }
+
+    func closeFlows() {
+        flows.withLock { for flow in $0 { flow.cancel() }; $0 = [] }
+    }
+
+    /// Sends one datagram to `port` from a new connection and reports what became of it.
+    static func ask(_ port: UInt16) async throws -> (state: String, local: UInt16, replied: Bool) {
+        let connection = NWConnection(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port)!, using: .udp)
+        let replied = Mutex(false)
+        connection.start(queue: .global())
+        connection.receiveMessage { data, _, _, _ in
+            if data != nil { replied.withLock { $0 = true } }
+        }
+        connection.send(content: Data("ping".utf8), completion: .contentProcessed { _ in })
+        try await Task.sleep(for: .milliseconds(600))
+        var local: UInt16 = 0
+        if case .hostPort(_, let found)? = connection.currentPath?.localEndpoint { local = found.rawValue }
+        let state = "\(connection.state)"
+        connection.cancel()
+        return (state, local, replied.withLock { $0 })
     }
 }
 
-@Suite("Diagnostics: census 2")
-struct Census2Tests {
-    @Test("Every fake WING is asked by a new driver while idle clients stay open", arguments: [20, 0])
-    func census(idle: Int) async throws {
-        var wings: [FakeWing] = []
-        for _ in 0..<150 { wings.append(try await FakeWing(WingLiveUpdatesTests.twoChannelWing())) }
-        var listenerPorts: [UInt16: String] = [:]
-        for (index, wing) in wings.enumerated() {
-            listenerPorts[wing.port] = "knock\(index)"
-            listenerPorts[wing.oscPort] = "osc\(index)"
+@Suite("Diagnostics: leaked flow")
+struct LeakedFlowTests {
+    @Test("A listener on a port that an unclosed flow elsewhere still names as its remote", arguments: 0..<12)
+    func leakedFlow(_ copy: Int) async throws {
+        let leaks = copy % 2 == 0
+        let (first, _) = try await DiagEcho.listen()
+        let before = try await DiagEcho.ask(first.port)   // its client is closed; `first` keeps the flow, as the fakes do
+        if !leaks {
+            first.closeFlows()
+            try await Task.sleep(for: .milliseconds(300))
         }
-        var clients: [(connection: NWConnection, wing: Int)] = []
-        for index in 0..<(idle * wings.count) {
-            let wing = index % wings.count
-            let connection = NWConnection(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: wings[wing].oscPort)!, using: .udp)
-            connection.start(queue: .global(qos: .userInitiated))
-            clients.append((connection, wing))
-        }
-        try await Task.sleep(for: .seconds(5))
-
-        var byPort: [UInt16: [Int]] = [:]   // local port -> indexes into clients
-        var states: [String: Int] = [:]
-        for (index, client) in clients.enumerated() {
-            states["\(client.connection.state)", default: 0] += 1
-            if let port = Diag.localPort(client.connection) { byPort[port, default: []].append(index) }
-        }
-        Diag.log("census2[idle=\(idle)] clients=\(clients.count) states=\(states) distinctLocalPorts=\(byPort.count)")
-        var special: Set<Int> = []
-        for (port, indexes) in byPort where indexes.count > 1 || listenerPorts[port] != nil {
-            let targets = Set(indexes.map { clients[$0].wing })
-            special.formUnion(targets)
-            let detail = indexes.prefix(4).map { "\(clients[$0].connection.state) path=\(String(describing: clients[$0].connection.currentPath?.status)) local=\(String(describing: clients[$0].connection.currentPath?.localEndpoint)) remote=\(String(describing: clients[$0].connection.currentPath?.remoteEndpoint))" }
-            Diag.log("census2[idle=\(idle)] local port \(port) used by \(indexes.count) clients to WINGs \(targets.sorted()) (their OSC ports \(targets.sorted().map { wings[$0].oscPort })); also a listener: \(listenerPorts[port] ?? "no"); \(detail)")
-        }
-
-        var deaf: [Int] = []
-        for (index, wing) in wings.enumerated() {
-            let driver = WingDriver(endpoint: MixerEndpoint(host: "127.0.0.1", port: wing.port), oscPort: wing.oscPort, timeout: .seconds(3))
-            let knock = (try? await driver.identify()) != nil
-            let heardBefore = wing.queries.filter { $0 == "/io/out/USB/1/grp" }.count
-            let name = (try? await driver.sources(usbChannelCount: 1))?.first?.name
-            guard !knock || name != "Kick" else { continue }
-            deaf.append(index)
-            let heard = wing.queries.filter { $0 == "/io/out/USB/1/grp" }.count - heardBefore
-            let again = (try? await driver.sources(usbChannelCount: 1))?.first?.name
-            let other = WingDriver(endpoint: MixerEndpoint(host: "127.0.0.1", port: wing.port), oscPort: wing.oscPort, timeout: .seconds(3))
-            let fresh = (try? await other.sources(usbChannelCount: 1))?.first?.name
-            let flows = DiagFlows.all.withLock { Array(($0[wing.oscPort] ?? []).suffix(10)) }
-            Diag.log("census2[idle=\(idle)] DEAF wing=\(index) ports=\(wing.port)/\(wing.oscPort) special=\(special.contains(index)) knock=\(knock) name=\(name ?? "nil") heardByFake=\(heard) sameDriverAgain=\(again ?? "nil") newDriver=\(fresh ?? "nil") flows=\(flows)")
-        }
-        Diag.log("census2[idle=\(idle)] deaf=\(deaf) special=\(special.sorted())")
-        for client in clients { client.connection.cancel() }
+        // A later fake is given the port that client used.
+        let (second, tries) = try await DiagEcho.listen(on: NWEndpoint.Port(rawValue: before.local)!)
+        let during = try await DiagEcho.ask(second.port)
+        let heardDuring = second.heard.withLock { $0 }
+        first.closeFlows()
+        try await Task.sleep(for: .milliseconds(300))
+        let after = try await DiagEcho.ask(second.port)
+        Diag.log("leakedFlow[\(copy)] leaks=\(leaks) first=\(first.port) second=\(second.port) listenTries=\(tries) before=\(before) during=\(during) heardDuring=\(heardDuring) afterClosingFlows=\(after) heardAfter=\(second.heard.withLock { $0 })")
+        first.listener.cancel()
+        second.listener.cancel()
+        second.closeFlows()
     }
 }
 #endif
