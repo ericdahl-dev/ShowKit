@@ -149,5 +149,27 @@ public final class DetectingMixerDriver: MixerDriver {
         guard let driver = chosen.withLock({ $0?.driver }) else { throw .noReply(host: host) }
         return driver
     }
+
+    /// The family of the Mixer that answered; nil until one has.
+    public var family: MixerFamily? {
+        chosen.withLock { $0?.family }
+    }
+}
+
+/// Switching the found Mixer's inputs to USB (SoundcheckPlayer #104), so an app needn't know the family before it
+/// asks: an X-Air switches input by input, an X32 or M32 by blocks of 8 (`USBReturnRouting`). Not written yet: the
+/// tests come first.
+extension DetectingMixerDriver: USBReturnControl, USBTrimControl {
+    public func usbReturns() async throws(MixerLinkProblem) -> USBReturnRouting {
+        USBReturnRouting()
+    }
+
+    public func setUSBReturns(_ routing: USBReturnRouting) async {}
+
+    public func usbTrims() async throws(MixerLinkProblem) -> USBReturnTrims {
+        USBReturnTrims()
+    }
+
+    public func setUSBTrims(_ trims: USBReturnTrims) async {}
 }
 #endif

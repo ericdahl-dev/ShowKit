@@ -66,6 +66,9 @@ enum SimScene {
         // The bank each block of 8 carries (`/config/routing/CARD/1-8` … and `IN/…`); a block left out keeps AN1-32.
         for (block, bank) in (scene.card_blocks ?? []).enumerated() { state.cardBlocks?[block] = bank }
         for (block, bank) in (scene.input_blocks ?? []).enumerated() { state.inputBlocks?[block] = bank }
+        // The simulator (`x32.py`) knows neither the Record/Play switch nor the Play table, and answers neither.
+        state.routingSwitch = nil
+        state.playBlocks = nil
         for pair in scene.links ?? [] { state.set["/config/chlink/\(pair)"] = .int(1) }
         if scene.link_preamps == true { state.set["/config/linkcfg/hadly"] = .int(1) }
         return state

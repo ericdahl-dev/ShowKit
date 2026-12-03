@@ -15,6 +15,8 @@ extension XAirDriver: USBReturnControl {
     }
 
     public func setUSBReturns(_ routing: USBReturnRouting) async {
+        // A routing with X32 blocks was read from another desk: its channels are that desk's inputs, not these.
+        guard routing.inputBlocks == nil else { return }
         for (channel, on) in routing.channels.sorted(by: { $0.key < $1.key }) where (1...Self.channelCount).contains(channel) {
             await client.send(OSCMessage(String(format: "/ch/%02d/preamp/rtnsw", channel), [.int(on ? 1 : 0)]))
         }
