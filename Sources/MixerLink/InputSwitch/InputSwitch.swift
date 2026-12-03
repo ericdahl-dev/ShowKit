@@ -54,6 +54,11 @@ public enum InputSwitchResult: Equatable, Sendable {
     /// Refused: a Restore is still pending that this switch can't be merged into (`InputSwitchRecord.Refusal`), so
     /// nothing was stored or sent. Restore first.
     case restoreFirst
+    /// Refused: this Mixer switches its inputs in blocks (an X32 or M32), so one input can't be set by itself. Nothing
+    /// was stored or sent.
+    case blocksOnly
+    /// Refused: this Mixer has no USB trims (an X32 or M32). Nothing was asked for, stored or sent (#40).
+    case noTrims
 }
 
 /// Switching a Mixer's inputs to USB for a virtual soundcheck and putting them back (#27): read what the inputs take,
@@ -159,6 +164,12 @@ public final class InputSwitch {
         }
         return result
     }
+
+    // Stubs so the tests build and fail on what they check.
+    public func capabilities() async -> Result<InputSwitchCapabilities, InputSwitchProblem>? { nil }
+    public func setSources(_ wanted: USBReturnRouting) async -> InputSwitchResult? { nil }
+    public func setAllSources(onUSB: Bool) async -> InputSwitchResult? { nil }
+    public func setAllUSBTrimsToZero() async -> InputSwitchResult? { nil }
 
     /// Forgets the pending record without sending anything: the operator put the inputs back themselves.
     public func forget() {
