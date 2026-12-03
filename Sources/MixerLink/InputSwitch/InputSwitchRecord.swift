@@ -53,10 +53,12 @@ public struct InputSwitchRecord: Codable, Equatable, Sendable {
         self = record
     }
 
-    /// The bytes for an app to store.
+    /// The bytes for an app to store: the same record always gives the same bytes.
     public func stored() -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
         // A record holds only strings, numbers and booleans under string keys, which always encode.
-        (try? JSONEncoder().encode(self)) ?? Data()
+        return (try? encoder.encode(self)) ?? Data()
     }
 
     /// Whether nothing was changed, so there is nothing to put back.

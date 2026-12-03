@@ -167,3 +167,13 @@ struct InputSwitchRecordMergeTests {
         #expect(second.merged(into: first) == .failure(.otherMixerPending("10.0.0.1")))
     }
 }
+
+@Suite("The Restore record: its stored bytes")
+struct InputSwitchRecordBytesTests {
+    @Test("The same record always gives the same bytes, so a store can be compared")
+    func sameBytes() {
+        let read = x32Read([4, 5, 2, 3])
+        let record = InputSwitchRecord(host: "10.0.0.5", read: read, change: read.switchingOn(usbChannels: Set(1...28)))
+        #expect((1...20).allSatisfy { _ in record.stored() == record.stored() })
+    }
+}
