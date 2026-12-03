@@ -117,19 +117,7 @@ final class FakeWing: Sendable {
     private static func listen(
         deliver: @escaping @Sendable (@escaping @Sendable () -> Void) -> Void = { $0() }, answer: @escaping @Sendable (Data) -> Data?
     ) async throws -> (NWListener, UInt16) {
-        let parameters = NWParameters.udp
-        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
-        let listener = try NWListener(using: parameters)
-        let ready = AsyncStream<UInt16>.makeStream()
-        listener.stateUpdateHandler = { [listener] update in
-            switch update {
-            case .ready: if let port = listener.port?.rawValue { ready.continuation.yield(port) }
-            case .failed: ready.continuation.finish()
-            default: break
-            }
-        }
-        listener.newConnectionHandler = { connection in
-            connection.start(queue: .global())
+        try await Loopback.listen { connection in
             @Sendable func serve() {
                 connection.receiveMessage { data, _, _, error in
                     guard error == nil, let data else { return }
@@ -141,10 +129,6 @@ final class FakeWing: Sendable {
             }
             serve()
         }
-        listener.start(queue: .global())
-        var iterator = ready.stream.makeAsyncIterator()
-        guard let port = await iterator.next() else { throw CancellationError() }
-        return (listener, port)
     }
 }
 #endif

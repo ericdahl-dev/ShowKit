@@ -17,20 +17,8 @@ final class FakeTextMixer: Sendable {
     var requests: [String] { log.requests.withLock { $0 } }
 
     init(answering request: String, with reply: String) async throws {
-        let parameters = NWParameters.udp
-        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
-        let listener = try NWListener(using: parameters)
-        let ready = AsyncStream<UInt16>.makeStream()
-        listener.stateUpdateHandler = { [listener] update in
-            switch update {
-            case .ready: if let port = listener.port?.rawValue { ready.continuation.yield(port) }
-            case .failed: ready.continuation.finish()
-            default: break
-            }
-        }
         let log = log
-        listener.newConnectionHandler = { connection in
-            connection.start(queue: .global())
+        let (listener, port) = try await Loopback.listen { connection in
             @Sendable func serve() {
                 connection.receiveMessage { data, _, _, error in
                     guard error == nil, let data else { return }
@@ -42,10 +30,7 @@ final class FakeTextMixer: Sendable {
             }
             serve()
         }
-        listener.start(queue: .global())
-        var iterator = ready.stream.makeAsyncIterator()
         self.listener = listener
-        guard let port = await iterator.next() else { throw CancellationError() }
         self.port = port
     }
 
