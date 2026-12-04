@@ -42,7 +42,7 @@ let package = Package(
         .target(name: "TakeFile", dependencies: ["Destinations"]),
         // Reading Shows and Takes from their folders on the Device or the Drive, and opening a Take to play it back.
         .target(name: "Shows", dependencies: ["Destinations", "TakeFile", "BroadcastWave"]),
-        // How the apps look: System, Dark and Sunlight, and the colors of each, with the SwiftUI pieces that apply them.
+        // How the apps look: System, Dark and Sunlight, their wording and stored choice, and the colors of each, with the SwiftUI pieces that apply them.
         .target(name: "Appearance"),
         // The level meters: each channel's peak and VU reading, the lane layout, and the meter grid view (SwiftUI).
         .target(name: "Meters", dependencies: ["Appearance", "MixerLink"]),
