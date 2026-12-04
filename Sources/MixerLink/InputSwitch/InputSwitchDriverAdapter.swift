@@ -65,8 +65,8 @@ public struct InputSwitchDriverAdapter: InputSwitchMixer {
 }
 
 extension InputSwitchProblem {
-    /// What happened, from a Mixer Link problem, without its message: that names ShowRecorder, and each app words
-    /// its own (#41). The gain problems can't come from switching inputs; they are kept as `other`.
+    /// What happened, from a Mixer Link problem; each app words its own (#41). The gain problems can't come from
+    /// switching inputs; they are kept as `other`.
     public init(_ problem: MixerLinkProblem) {
         switch problem {
         case .noReply: self = .noReply
