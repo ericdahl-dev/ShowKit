@@ -4,8 +4,10 @@ import Foundation
 extension MixerLinkStatus {
     /// What Settings › Mixer Link says about the Link. Not connected, it names the Mixers the Link works with, from
     /// `families` (the families offered in this run of the app, so the WING only where it is turned on). Up, it says
-    /// what kind of Mixer the Link is on, from the model the Mixer gave: the same reading that picked its driver.
-    public func settingsText(offering families: [MixerFamily] = MixerFamily.allCases) -> String {
+    /// what kind of Mixer the Link is on, from the model the Mixer gave: the same reading that picked its driver. Down,
+    /// it says what `describing` words the problem as: each app words its own (#41).
+    public func settingsText(offering families: [MixerFamily] = MixerFamily.allCases,
+                             describing: (MixerLinkProblem) -> String) -> String {
         switch self {
         case .idle:
             "Works with \(Self.list(families.map(\.linkModels))). Not connected. Stems use USB Channel names."
@@ -14,7 +16,7 @@ extension MixerLinkStatus {
         case .up(let identity, let path):
             Self.connectedText(identity, path: path)
         case .down(let problem):
-            problem.message
+            describing(problem)
         }
     }
 

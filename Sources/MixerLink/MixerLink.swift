@@ -49,13 +49,14 @@ public struct MixerCapabilities: Equatable, Sendable {
     }
 }
 
-/// Why the Mixer Link is down, in terms an operator can act on.
+/// Why the Mixer Link is down, or why a gain move didn't happen: what happened, with the host, port, channel or step
+/// it happened to. ShowKit has no words for it; each app words every case itself (#41), so none names another app.
 public enum MixerLinkProblem: Error, Equatable, Sendable {
     /// Nothing answered at that address: wrong IP, or the Mixer is off.
     case noReply(host: String)
     /// The device isn't on a network that can reach the Mixer.
     case networkUnreachable
-    /// iOS local network access is turned off for ShowRecorder.
+    /// The app isn't allowed to use the local network (iOS and macOS Local Network privacy).
     case localNetworkDenied
     /// The address typed in isn't a valid host.
     case invalidAddress(String)
@@ -74,34 +75,8 @@ public enum MixerLinkProblem: Error, Equatable, Sendable {
     case gainMovedSinceStep
     /// A connection to the Mixer couldn't be opened, for a reason with no words of its own: the code is kept for support.
     case cantConnect(host: String, port: UInt16, code: Int)
+    /// Anything else, described for a log or a support report.
     case other(String)
-
-    public var message: String {
-        switch self {
-        case .noReply(let host):
-            "No Mixer answered at \(host). Check the IP address, and that you're on the same network as the Mixer."
-        case .networkUnreachable:
-            "You're not on a network that can reach the Mixer. Join the Mixer's Wi-Fi network."
-        case .localNetworkDenied:
-            "ShowRecorder isn't allowed to use the local network. Turn on Local Network for ShowRecorder in Settings › Privacy & Security."
-        case .invalidAddress(let text):
-            "\"\(text)\" isn't a valid Mixer address. Enter its IP address, such as 192.168.1.20, or its name, such as xr18.local."
-        case .hostNotFound(let host):
-            "No Mixer named \(host) was found on this network. Check the name, or enter the Mixer's IP address."
-        case .gainMoveInterrupted(let step):
-            "The Mixer stopped answering partway through moving channel \(step.channel)'s gain. Undo puts back what was changed."
-        case .gainMovedSinceStep:
-            "The preamp's gain was changed after auto-gain moved it (by clip protection or on the Mixer), so it was left as it is. Undo puts the earlier gain back, and that undoes the change made since."
-        case .noPreamp(let channel):
-            "Channel \(channel) on the Mixer has no preamp (its input is digital), so its gain can't be set."
-        case .fedFromUSB(let channel):
-            "Channel \(channel) is fed from USB on the Mixer, so its preamp can't change what's recorded."
-        case .cantConnect(let host, let port, let code):
-            "ShowRecorder couldn't open a connection to the Mixer at \(host):\(port) (error \(code)). Check the address in Settings › Mixer Link and try Connect again."
-        case .other(let description):
-            "The mixer connection failed: \(description)"
-        }
-    }
 }
 
 extension MixerLinkProblem {

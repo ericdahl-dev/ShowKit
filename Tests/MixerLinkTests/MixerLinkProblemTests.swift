@@ -1,5 +1,6 @@
 #if canImport(Network)
 import Network
+import Foundation
 @testable import MixerLink
 import Testing
 
@@ -45,31 +46,67 @@ struct MixerLinkProblemTests {
         #expect(MixerLinkProblem(error, path: nil, host: "10.0.0.9", port: 10024) == expected)
     }
 
-    @Test("A Network error with no words of its own says where it couldn't connect and what to try, not \"NWError error 22\"")
-    func unmappedIsReadable() {
-        let message = MixerLinkProblem(.posix(.EINVAL), path: nil, host: "192.168.1.146", port: 10024).message
-        #expect(message.contains("192.168.1.146:10024"))
-        #expect(message.contains("(error 22)"))
-        #expect(!message.contains("NWError"))
-        #expect(!message.contains("couldn’t be completed"))
+    @Test("A Network error with no words of its own keeps where it couldn't connect and its code, for the app's words")
+    func unmappedKeepsWhereAndCode() {
+        #expect(MixerLinkProblem(.posix(.EINVAL), path: nil, host: "192.168.1.146", port: 10024)
+            == .cantConnect(host: "192.168.1.146", port: 10024, code: 22))
     }
 
-    @Test("Every problem has a message that says what to do")
-    func everyProblemHasMessage() {
-        let problems: [MixerLinkProblem] = [
-            .noReply(host: "10.0.0.9"), .networkUnreachable, .localNetworkDenied, .invalidAddress("10.0.0"), .hostNotFound("xr18.local"),
-            .cantConnect(host: "10.0.0.9", port: 10024, code: 22), .other("x"),
-        ]
-        for problem in problems {
-            #expect(!problem.message.isEmpty)
+    /// How an app words a problem (#41): one exhaustive switch, from what each case carries. If a case is added or
+    /// loses a value, this stops compiling or its test fails, as each app's own mapping would.
+    static func appWords(_ problem: MixerLinkProblem) -> String {
+        switch problem {
+        case .noReply(let host): "no reply at \(host)"
+        case .networkUnreachable: "network unreachable"
+        case .localNetworkDenied: "local network denied"
+        case .invalidAddress(let text): "invalid address \(text)"
+        case .hostNotFound(let host): "host not found \(host)"
+        case .noPreamp(let channel): "no preamp on \(channel)"
+        case .fedFromUSB(let channel): "fed from USB on \(channel)"
+        case .gainMoveInterrupted(let step): "interrupted on \(step.channel)"
+        case .gainMovedSinceStep: "moved since"
+        case .cantConnect(let host, let port, let code): "can't connect to \(host):\(port) (\(code))"
+        case .other(let description): "other: \(description)"
         }
-        #expect(MixerLinkProblem.noReply(host: "10.0.0.9").message.contains("10.0.0.9"))
-        #expect(MixerLinkProblem.localNetworkDenied.message.contains("Local Network"))
     }
 
-    @Test("A bad address is called an address, not an IP address: a name such as xr18.local is fine too")
-    func invalidAddressWording() {
-        #expect(MixerLinkProblem.invalidAddress("xr18..local").message == "\"xr18..local\" isn't a valid Mixer address. Enter its IP address, such as 192.168.1.20, or its name, such as xr18.local.")
+    @Test("Each problem carries the host, port, channel or step its words need", arguments: [
+        (MixerLinkProblem.noReply(host: "10.0.0.9"), "no reply at 10.0.0.9"),
+        (.networkUnreachable, "network unreachable"),
+        (.localNetworkDenied, "local network denied"),
+        (.invalidAddress("xr18..local"), "invalid address xr18..local"),
+        (.hostNotFound("xr18.local"), "host not found xr18.local"),
+        (.noPreamp(channel: 17), "no preamp on 17"),
+        (.fedFromUSB(channel: 3), "fed from USB on 3"),
+        (.gainMoveInterrupted(GainStep(channel: 5, headamp: 4, fromGainDb: 0, toGainDb: 6, held: [:], limitedBy: nil, restore: [:])),
+         "interrupted on 5"),
+        (.gainMovedSinceStep, "moved since"),
+        (.cantConnect(host: "10.0.0.9", port: 10024, code: 22), "can't connect to 10.0.0.9:10024 (22)"),
+        (.other("x"), "other: x"),
+    ])
+    func eachCaseCarriesWhatItNeeds(problem: MixerLinkProblem, words: String) {
+        #expect(Self.appWords(problem) == words)
+    }
+
+    @Test("No text in MixerLink names an app: each app words its own problems (#41)")
+    func noTextNamesAnApp() throws {
+        let sources = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../Sources/MixerLink").standardized
+        let files = try #require(FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil))
+            .compactMap { $0 as? URL }.filter { $0.pathExtension == "swift" }
+        #expect(!files.isEmpty)
+        let appNames = ["ShowRecorder", "SoundcheckPlayer", "Virtual Soundcheck"]
+        for file in files {
+            for (number, line) in try String(contentsOf: file, encoding: .utf8).split(separator: "\n").enumerated() {
+                let code = line.trimmingCharacters(in: .whitespaces)
+                guard !code.hasPrefix("//") else { continue }
+                // Only what is between quotes: a comment after the code may name an app.
+                let quoted = code.split(separator: "\"", omittingEmptySubsequences: false).enumerated()
+                    .filter { $0.offset % 2 == 1 }.map(\.element)
+                for name in appNames where quoted.contains(where: { $0.contains(name) }) {
+                    Issue.record("\(file.lastPathComponent):\(number + 1) names \(name): \(code)")
+                }
+            }
+        }
     }
 }
 #endif
