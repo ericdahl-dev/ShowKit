@@ -171,6 +171,12 @@ final class FakeXAirMixer: Sendable {
         responder.push(OSCMessage("/config/routing/CARD/" + Self.blockNames[block], [.int(bank)]))
     }
 
+    /// X32: flips the desk's Record/Play switch (0 Record, the IN table; 1 Play, the PLAY table), pushing the change.
+    func switchRouting(to value: Int32) {
+        update { $0.routingSwitch = value }
+        responder.push(OSCMessage("/config/routing/routswitch", [.int(value)]))
+    }
+
     /// X-Air: moves input channel `number` to input source `source` (0 = In01), pushing the change.
     func setInput(channel number: Int, to source: Int32) {
         update { $0.channels[number - 1].inputSource = source }
