@@ -5,14 +5,36 @@ import Foundation
 public enum AppearanceMode: String, CaseIterable, Sendable {
     case system, dark, sunlight
 
-    private static let key = "appearanceMode"
+    /// Where the choice is kept, as the raw value. Both apps stored it here before ShowKit owned it (ShowRecorder
+    /// through `save()`, SoundcheckPlayer through `@AppStorage`), so it never changes: a stored choice lives here.
+    /// Only `load`, `save` and `AppearanceSetting` use it; the apps don't.
+    static let storageKey = "appearanceMode"
 
+    /// The stored choice, or System when there is none or it names no mode.
     public static func load(from defaults: UserDefaults = .standard) -> AppearanceMode {
-        defaults.string(forKey: key).flatMap(AppearanceMode.init(rawValue:)) ?? .system
+        defaults.string(forKey: storageKey).flatMap(AppearanceMode.init(rawValue:)) ?? .system
     }
 
     public func save(to defaults: UserDefaults = .standard) {
-        defaults.set(rawValue, forKey: Self.key)
+        defaults.set(rawValue, forKey: Self.storageKey)
+    }
+
+    /// The mode's name in Settings.
+    public var title: String {
+        switch self {
+        case .system: "System"
+        case .dark: "Dark"
+        case .sunlight: "Sunlight"
+        }
+    }
+
+    /// One line under the picker saying what the chosen mode is for.
+    public var footnote: String {
+        switch self {
+        case .system: "Follows the device's light or dark setting."
+        case .dark: "A dark screen for a dark room."
+        case .sunlight: "White background, black text and strong colors, for a bright stage or outdoors."
+        }
     }
 }
 
