@@ -81,6 +81,42 @@ struct X32DriverTests {
         #expect(!sources.contains { $0.name == "Kick" }, "AN1-8 isn't on the card any more")
     }
 
+    @Test("A desk switched to Play: each USB Channel is named from the PLAY table, not the IN one (#39)")
+    func deskOnPlay() async throws {
+        var state = FakeXAirMixer.State.x32()
+        state.routingSwitch = 1                           // the Record/Play switch on Play
+        state.playBlocks = [1, 0, 2, 3]                   // Play: In01-08 take AN9-16, In09-16 take AN1-8
+        state.channels[0] = .init(name: "Kick", color: 1, inputSource: 1)
+        state.channels[8] = .init(name: "Tom 1", color: 4, inputSource: 9)
+        let mixer = try await FakeXAirMixer(state)
+        let driver = X32Driver(endpoint: MixerEndpoint(host: "127.0.0.1", port: mixer.port), timeout: Loopback.replyTimeout)
+
+        let sources = try await driver.sources(usbChannelCount: 32)
+
+        #expect(sources[safe: 0]?.name == "Tom 1", "USB 1 carries AN1, on In09 in the PLAY table: channel 9")
+        #expect(sources[safe: 8]?.name == "Kick", "USB 9 carries AN9, on In01 in the PLAY table: channel 1")
+        #expect(sources[safe: 0]?.routedFrom == "ch:9")
+    }
+
+    @Test("Switching the desk to Play while linked renames the USB Channels the PLAY table moved (#39)",
+          .timeLimit(.minutes(1)))
+    func switchToPlayWhileLinked() async throws {
+        var state = FakeXAirMixer.State.x32()
+        state.playBlocks = [1, 0, 2, 3]                   // Play: In01-08 take AN9-16, In09-16 take AN1-8
+        state.channels[0] = .init(name: "Kick", color: 1, inputSource: 1)
+        state.channels[8] = .init(name: "Tom 1", color: 4, inputSource: 9)
+        let mixer = try await FakeXAirMixer(state)
+        let driver = X32Driver(endpoint: MixerEndpoint(host: "127.0.0.1", port: mixer.port), timeout: Loopback.replyTimeout)
+        let before = try await driver.sources(usbChannelCount: 32)
+        #expect(before[safe: 0]?.name == "Kick", "on Record, USB 1 carries AN1 on In01: channel 1")
+        var changes = driver.sourceChanges().makeAsyncIterator()
+        try await driver.renewLiveUpdates()
+
+        mixer.switchRouting(to: 1)
+
+        #expect(await changes.next() == SourceChange(usbChannel: 1, name: "Tom 1", color: MixerColor(hue: .blue, inverted: false), routedFrom: .some("ch:9")))
+    }
+
     @Test("A USB Channel that carries no input channel (an output, say) gets its USB Channel name, never another's")
     func outputOnTheCard() async throws {
         var state = FakeXAirMixer.State.x32()

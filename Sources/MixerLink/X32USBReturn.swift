@@ -22,8 +22,7 @@ extension X32Driver: USBReturnControl {
     public func usbReturns() async throws(MixerLinkProblem) -> USBReturnRouting {
         // The IN table first: every firmware answers it, so a Mixer that is gone costs one timeout.
         var blocks = X32InputBlocks(table: .record, banks: try await banks(of: .record))
-        let routingSwitch = try? await queries.int(at: Self.routingSwitch)
-        if routingSwitch == 1 {
+        if await inputTable() == .play {
             blocks = X32InputBlocks(table: .play, banks: try await banks(of: .play))
         }
         return USBReturnRouting(channels: blocks.inputsOnUSB, inputBlocks: blocks)
@@ -37,6 +36,13 @@ extension X32Driver: USBReturnControl {
         where X32InputBlocks.blockNames.indices.contains(block) && X32InputBlocks.bankNumbers.contains(bank) {
             await client.send(OSCMessage(Self.blockAddress(blocks.table, block), [.int(Int32(bank))]))
         }
+    }
+
+    /// The table the desk's inputs take, by its Record/Play switch: Play when the switch answers 1, else Record, also
+    /// on firmware from before the switch, which doesn't answer it. The one place both the USB returns and the
+    /// Sources' names (`sources(usbChannelCount:)`, #39) take the table from.
+    func inputTable() async -> X32InputBlocks.Table {
+        (try? await queries.int(at: Self.routingSwitch)) == 1 ? .play : .record
     }
 
     private func banks(of table: X32InputBlocks.Table) async throws(MixerLinkProblem) -> [Int: Int] {

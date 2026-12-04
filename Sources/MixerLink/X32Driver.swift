@@ -57,13 +57,22 @@ public final class X32Driver: MixerDriver {
     /// The card and input routing and every channel's source, or nil when the Mixer doesn't answer them or gives an
     /// odd reply. Older firmware may not know these addresses, which mustn't take the Link down: it just names no
     /// USB Channel. It stops at the first unanswered query, so that costs one timeout.
+    ///
+    /// The input routing is the table the desk is switched to (`inputTable()`), as for the USB returns: the PLAY
+    /// table on a desk on Play (#39). Firmware from before the switch doesn't answer it, which costs one more timeout.
     private func readRouting() async -> X32Routing? {
         do {
             var card: [Int] = []
             var inputs: [Int] = []
-            for block in ["1-8", "9-16", "17-24", "25-32"] {
+            for block in X32InputBlocks.blockNames {
                 card.append(Int(try await queries.int(at: "/config/routing/CARD/" + block)))
                 inputs.append(Int(try await queries.int(at: "/config/routing/IN/" + block)))
+            }
+            if await inputTable() == .play {
+                inputs = []
+                for block in X32InputBlocks.blockNames.indices {
+                    inputs.append(Int(try await queries.int(at: Self.blockAddress(.play, block))))
+                }
             }
             var channelSources: [Int] = []
             for channel in 1...Self.channelCount {
@@ -89,7 +98,8 @@ public final class X32Driver: MixerDriver {
     }
 
     /// Name and color changes pushed for input channels, sent to every USB Channel that carries the channel. A change
-    /// to the card or input routing, or to a channel's source, reads the Sources again and sends what moved.
+    /// to the card or input routing (either table, or the Record/Play switch), or to a channel's source, reads the
+    /// Sources again and sends what moved.
     public func sourceChanges() -> AsyncStream<SourceChange> {
         let messages = client.unsolicited
         return AsyncStream { continuation in
@@ -105,7 +115,9 @@ public final class X32Driver: MixerDriver {
 
     private func changes(after message: OSCMessage) async -> [SourceChange] {
         let parts = message.address.split(separator: "/").map(String.init)
-        if parts.count == 4, parts[0] == "config", parts[1] == "routing", parts[2] == "CARD" || parts[2] == "IN" {
+        // The card routing, either table of input routing, or the Record/Play switch between them (#39).
+        if parts.starts(with: ["config", "routing"]),
+           parts.count == 4 && ["CARD", "IN", "PLAY"].contains(parts[2]) || parts.count == 3 && parts[2] == "routswitch" {
             preampMap.invalidate()
             return await reread()
         }
