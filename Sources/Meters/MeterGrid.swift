@@ -360,6 +360,7 @@ struct SourceLabel: View {
     /// The number's size, the same for every lane in the row (`MeterLaneLayout.labelPointSize`), so every label is the
     /// same height. Nil: caption2, shrunk to fit on its own.
     var numberSize: CGFloat?
+    @Environment(\.colorScheme) private var colorScheme
 
     private var nameHeight: CGFloat { compact ? 16 : 28 }
 
@@ -375,7 +376,7 @@ struct SourceLabel: View {
                         .multilineTextAlignment(.center)
                         .padding(.horizontal, 2)
                         .frame(maxWidth: MeterGrid.maxBarWidth, minHeight: nameHeight, maxHeight: nameHeight)
-                        .foregroundStyle(source.color.inverted ? Color.black : source.color.swiftUIColor)
+                        .foregroundStyle(source.color.chipText(on: colorScheme))
                         .background(source.color.inverted ? source.color.swiftUIColor : Color.clear, in: RoundedRectangle(cornerRadius: 3))
                         .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(source.color.swiftUIColor.opacity(0.6)))
                 } else {
@@ -435,7 +436,15 @@ struct SourceLabel: View {
 }
 
 extension MixerColor {
-    var swiftUIColor: Color {
+    /// The name's color on its chip: the Mixer's color, or on a reversed chip, which is filled with that color, black.
+    /// White is drawn as the screen's text color, so a reversed white chip is black on a light screen and its name white (#61).
+    public func chipText(on scheme: ColorScheme) -> Color {
+        guard inverted else { return swiftUIColor }
+        return hue == .white && scheme == .light ? .white : .black
+    }
+
+    /// The Mixer's color on the screen. White is the screen's text color, so it shows on a light screen too.
+    public var swiftUIColor: Color {
         switch hue {
         case .off: .secondary
         case .red: .red
