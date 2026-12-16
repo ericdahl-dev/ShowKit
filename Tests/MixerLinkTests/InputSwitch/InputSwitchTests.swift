@@ -189,6 +189,18 @@ struct InputSwitchXAirTests {
         #expect(inputs.pending != nil, "the Restore is still offered")
     }
 
+    @Test("An aux return whose write is lost is unconfirmed, so USB Channels 17-18 are never named as on USB, here or at the next launch")
+    func applyLostAuxReturn() async {
+        let mixer = InMemoryMixer.xAir()
+        await mixer.loseWrites()
+        let inputs = inputSwitch(mixer)
+        let auxReturn = USBReturnRouting(auxReturn: true)
+        #expect(await inputs.apply(InputSwitchRecord(host: "fake", read: onPreamps, change: auxReturn)) == .notConfirmed(auxReturn))
+        #expect(inputs.pending?.confirmedUSBChannels == [])
+        #expect(inputs.pending?.hasUnconfirmedUSB == true)
+        #expect(inputSwitch(mixer).pending?.confirmedUSBChannels == [])
+    }
+
     @Test("A Mixer slow to apply a write is confirmed on a later read")
     func applySlow() async {
         let mixer = InMemoryMixer.xAir()
