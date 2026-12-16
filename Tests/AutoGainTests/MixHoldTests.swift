@@ -189,6 +189,20 @@ struct MixHoldTests {
         #expect(plan.limitedBy == MixHold.Limit(setting: setting, endDb: 0))
     }
 
+    @Test("A keyed threshold stops at the bottom of its own range, a gate's or a compressor's, which differ")
+    func sidechainLowerLimits() {
+        func range(_ dynamics: MixHold.KeyedDynamics.Dynamics, thresholdDb: Double) -> MixHold.CompensableRange {
+            let keyed = [MixHold.KeyedDynamics(channel: 5, dynamics: dynamics, thresholdDb: thresholdDb, keyChannel: 1)]
+            return MixHold.compensableRange(channels: [channel(1)], keyed: keyed, ranges: x32Ranges)
+        }
+        let gate = range(.gate, thresholdDb: -70)
+        #expect(gate.lowestDb == -10)
+        #expect(gate.lowerLimit == MixHold.Limit(setting: .init(channel: 5, parameter: .gateThreshold), endDb: -80))
+        let compressor = range(.compressor, thresholdDb: -55)
+        #expect(compressor.lowestDb == -5)
+        #expect(compressor.lowerLimit == MixHold.Limit(setting: .init(channel: 5, parameter: .compressorThreshold), endDb: -60))
+    }
+
     @Test("Keyed thresholds follow the Gate and Compressor switches")
     func sidechainScoped() {
         let keyed = [

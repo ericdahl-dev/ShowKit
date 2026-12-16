@@ -113,6 +113,23 @@ struct StereoStemTests {
         #expect(try Data(contentsOf: target) == Data(contentsOf: source))
     }
 
+    @Test("A stereo Stem missing only its tail is never extended from a mono one: Repair fails and leaves it as it was")
+    func repairTailFromMono() throws {
+        let target = try write("target.wav", frames: 8_000)
+        let before = try Data(contentsOf: target)
+        let mono = folder.appending(path: "mono.wav")
+        var monoInfo = Self.info
+        monoInfo.channels = 1
+        let writer = try StemWriter(url: mono, info: monoInfo)
+        try [Float](repeating: 0.25, count: 10_000).withUnsafeBufferPointer { try writer.append($0) }
+        try writer.finalize()
+
+        #expect(throws: CocoaError.self) {
+            try StemRepair.fill(target: target, from: mono, ranges: [], length: 10_000, markers: [])
+        }
+        #expect(try Data(contentsOf: target) == before)
+    }
+
     @Test("Markers in a stereo Stem are frame positions, and reopening it to rewrite them keeps its audio")
     func markers() throws {
         let url = try write("marked.wav", frames: 3_000)
