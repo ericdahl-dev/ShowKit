@@ -47,8 +47,13 @@ jobs:
           if [ "${{ matrix.configuration }}" = debug ]; then
             swift test --enable-code-coverage
             # Coverage of the modules (not the tests or dependencies), as lcov for Codecov.
+            # Swift 6.4 (Xcode 27) builds one test bundle per module where 6.3 built one for the package: pass each.
             bin=$(swift build --show-bin-path)
-            xcrun llvm-cov export -format=lcov "$bin/ShowKitPackageTests.xctest/Contents/MacOS/ShowKitPackageTests" \
+            objects=()
+            for bundle in "$bin"/*.xctest; do
+              objects+=(-object "$bundle/Contents/MacOS/$(basename "$bundle" .xctest)")
+            done
+            xcrun llvm-cov export -format=lcov "${objects[@]}" \
               -instr-profile "$bin/codecov/default.profdata" -ignore-filename-regex='(/Tests/|/\.build/)' > coverage.lcov
           else
             swift test -c ${{ matrix.configuration }}
