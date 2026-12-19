@@ -1,0 +1,99 @@
+{
+  "family": "xair",
+  "about": "Wrong USB routing for a multitrack (ShowRecorder #1400): every USB send carries the main mix, odd sends main L and even sends main R, after the main fader (POST). The band is unnamed.",
+  "network_name": "FOH-XR18",
+  "model": "XR18",
+  "firmware": "1.26",
+  "usb_routing": [
+    {
+      "usb": 1,
+      "source": 36,
+      "tap": 10
+    },
+    {
+      "usb": 2,
+      "source": 37,
+      "tap": 10
+    },
+    {
+      "usb": 3,
+      "source": 36,
+      "tap": 10
+    },
+    {
+      "usb": 4,
+      "source": 37,
+      "tap": 10
+    },
+    {
+      "usb": 5,
+      "source": 36,
+      "tap": 10
+    },
+    {
+      "usb": 6,
+      "source": 37,
+      "tap": 10
+    },
+    {
+      "usb": 7,
+      "source": 36,
+      "tap": 10
+    },
+    {
+      "usb": 8,
+      "source": 37,
+      "tap": 10
+    },
+    {
+      "usb": 9,
+      "source": 36,
+      "tap": 10
+    },
+    {
+      "usb": 10,
+      "source": 37,
+      "tap": 10
+    },
+    {
+      "usb": 11,
+      "source": 36,
+      "tap": 10
+    },
+    {
+      "usb": 12,
+      "source": 37,
+      "tap": 10
+    },
+    {
+      "usb": 13,
+      "source": 36,
+      "tap": 10
+    },
+    {
+      "usb": 14,
+      "source": 37,
+      "tap": 10
+    },
+    {
+      "usb": 15,
+      "source": 36,
+      "tap": 10
+    },
+    {
+      "usb": 16,
+      "source": 37,
+      "tap": 10
+    },
+    {
+      "usb": 17,
+      "source": 36,
+      "tap": 10
+    },
+    {
+      "usb": 18,
+      "source": 37,
+      "tap": 10
+    }
+  ]
+}

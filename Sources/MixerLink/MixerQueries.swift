@@ -62,6 +62,14 @@ struct MixerQueries: Sendable {
         return value
     }
 
+    /// The first `count` arguments of the reply, all ints: the X Air's `/routing/usb/NN` answers [source, tap].
+    func ints(at address: String, count: Int) async throws(MixerLinkProblem) -> [Int32] {
+        let reply = try await client.request(OSCMessage(address), timeout: timeout)
+        let values = reply.arguments.prefix(count).compactMap { if case .int(let value) = $0 { value } else { nil } }
+        guard values.count == count else { throw .other("\(address) didn't return \(count) numbers") }
+        return values
+    }
+
     /// `/xinfo`: the Mixer's IP, network name, model and firmware, on the X-Air and the X32 alike.
     func identify() async throws(MixerLinkProblem) -> MixerIdentity {
         let reply = try await client.request(OSCMessage("/xinfo"), timeout: timeout)

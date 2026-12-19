@@ -1,0 +1,23 @@
+{
+  "family": "x32",
+  "about": "Wrong USB routing for a multitrack (ShowRecorder #1400): card outputs 25-32 come from User Out 25-32, and every one of those user outs is OFF, so USB 25-32 carry nothing. Card outputs 1-24 are local inputs 1-24.",
+  "network_name": "FOH-X32",
+  "model": "X32",
+  "firmware": "4.06",
+  "card_blocks": [
+    0,
+    1,
+    2,
+    29
+  ],
+  "osc": {
+    "/config/userrout/out/25": 0,
+    "/config/userrout/out/26": 0,
+    "/config/userrout/out/27": 0,
+    "/config/userrout/out/28": 0,
+    "/config/userrout/out/29": 0,
+    "/config/userrout/out/30": 0,
+    "/config/userrout/out/31": 0,
+    "/config/userrout/out/32": 0
+  }
+}

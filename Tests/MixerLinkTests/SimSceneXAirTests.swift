@@ -50,7 +50,7 @@ struct SimSceneXAirTests {
     }
 
     @Test("A scene with a key the loader doesn't read yet is refused, so a test never runs on half a scene",
-          arguments: [#"{"family": "xair", "usb_routing": [{"usb": 18, "source": 26}]}"#,
+          arguments: [#"{"family": "xair", "remove": ["/routing/usb/*"]}"#,
                       #"{"family": "xair", "channels": [{"channel": 2, "insrc": 5}]}"#])
     func refusesUnreadKeys(json: String) {
         #expect(throws: SimScene.UnreadKey.self) { try SimScene.xAir(json: Data(json.utf8)) }
