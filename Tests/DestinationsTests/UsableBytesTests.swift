@@ -37,6 +37,12 @@ struct UsableBytesTests {
         #expect(usableBytes(important: 0, plain: nil) == 0)
     }
 
+    @Test("A negative plain figure gives none, never a negative size")
+    func plainNegative() {
+        #expect(usableBytes(important: 5_000_000_000, plain: -1) == 0)
+        #expect(usableBytes(important: nil, plain: -4_096) == 0)
+    }
+
     @Test("Sizes above 4 GB survive")
     func largeSizes() {
         #expect(usableBytes(important: 600_000_000_000, plain: 500_000_000_000) == 500_000_000_000)
