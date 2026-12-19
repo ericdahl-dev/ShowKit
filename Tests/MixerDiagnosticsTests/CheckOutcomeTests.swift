@@ -9,8 +9,8 @@ struct CheckOutcomeTests {
     @Test("Every check has a stable dotted ID, in run order")
     func checkIDs() {
         #expect(CheckID.allCases.map(\.rawValue) == [
-            "device.facts", "usb.device", "usb.rates", "usb.capture", "usb.sweep",
-            "network.discovery", "link.read", "link.rename",
+            "device.facts", "usb.device", "usb.description", "usb.rates", "usb.capture", "usb.sweep",
+            "network.discovery", "network.probes", "link.read", "link.dump", "link.watch", "link.rename",
         ])
     }
 
