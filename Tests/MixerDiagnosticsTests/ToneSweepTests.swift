@@ -70,7 +70,8 @@ struct ToneSweepTests {
         let out = Self.pull(device, frames: 3 * ramp)
         #expect(out[0][..<(ramp / 2)].contains { $0 != 0 })
         #expect(out[0][ramp...].allSatisfy { $0 == 0 })
-        #expect(out[1][..<ramp].allSatisfy { $0 == 0 })
+        // The new return starts on the frame the old one falls silent.
+        #expect(out[1][..<(ramp - 1)].allSatisfy { $0 == 0 })
         #expect(abs((out[1][(2 * ramp)...].max() ?? 0) - ToneSweepPlan().amplitude) < 1e-3)
     }
 
