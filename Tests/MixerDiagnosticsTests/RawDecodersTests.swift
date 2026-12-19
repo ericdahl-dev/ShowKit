@@ -236,6 +236,19 @@ struct RawDecodersTests {
         #expect(Redactor.capture(Array(Self.bundle([allowed]).dropLast(3)), context: .none).droppedForPrivacy)
     }
 
+    @Test("An X32 node reply is checked by the path inside it: a denied path is dropped, an allowed one kept")
+    func nodeReplyPath() {
+        func node(_ text: String) -> [UInt8] { Self.padded("node") + Self.padded(",s") + Self.padded(text) }
+        #expect(Redactor.capture(node("/-prefs/ip/addr 192 168 1 62"), context: .none).droppedForPrivacy)
+        #expect(Redactor.capture(node("-prefs/name \"Studio\""), context: .none).droppedForPrivacy)
+        #expect(Redactor.capture(node("/config/mask 1"), context: .none).droppedForPrivacy)
+        #expect(!Redactor.capture(node("/ch/01/config \"Kick\" 1 RD 1"), context: .none).droppedForPrivacy)
+        // A node reply that can't be read to check is dropped.
+        #expect(Redactor.capture(Self.padded("node") + Self.padded(",s"), context: .none).droppedForPrivacy)
+        // Inside a bundle too.
+        #expect(Redactor.capture(Self.bundle([node("/-prefs/ip/addr 192 168 1 62")]), context: .none).droppedForPrivacy)
+    }
+
     // MARK: Fuzz
 
     /// SplitMix64: a seeded generator, so the fuzz run is the same every time.
