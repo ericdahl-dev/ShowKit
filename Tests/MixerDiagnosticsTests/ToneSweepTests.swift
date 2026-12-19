@@ -161,6 +161,108 @@ struct ToneSweepTests {
         #expect(!device.isOutputRunning)
     }
 
+    /// An output whose handler is called only by its own puller, slower than real time (64 frames every 5 ms, about
+    /// 12,800 frames a second, so a 10 ms fade takes several times longer than at the device's rate). It keeps only the
+    /// frames its handler really rendered: none after output stops.
+    final class SlowOutput: AudioOutputDevice {
+        let name = "Slow"
+        let outputChannelCount: Int
+        let sampleRate: Double
+        private let inner: FakeAudioDevice
+        private let frames: Mutex<[[Float]]>
+        private let done = Atomic<Bool>(false)
+
+        init(channels: Int, rate: Double) {
+            outputChannelCount = channels
+            sampleRate = rate
+            inner = FakeAudioDevice(inputChannelCount: 0, outputChannelCount: channels, sampleRate: rate)
+            frames = Mutex(Array(repeating: [], count: channels))
+        }
+
+        var isOutputRunning: Bool { inner.isOutputRunning }
+        /// What the handler rendered, `[channel][frame]`.
+        var rendered: [[Float]] { frames.withLock { $0 } }
+
+        func start(output handler: @escaping AudioOutputHandler) throws {
+            try inner.start(output: { [self] block in
+                handler(block)
+                frames.withLock { out in
+                    for c in 0..<block.channelCount {
+                        out[c] += UnsafeBufferPointer(start: block.channels[c], count: block.frameCount)
+                    }
+                }
+            })
+        }
+
+        func stopOutput() { inner.stopOutput() }
+
+        /// Pulls until `finish()`.
+        func startPulling() -> Task<Void, Never> {
+            Task.detached { [self] in
+                while !done.load(ordering: .relaxed) {
+                    _ = inner.pull(frameCount: 64)
+                    try? await Task.sleep(for: .milliseconds(5))
+                }
+            }
+        }
+
+        func finish() { done.store(true, ordering: .relaxed) }
+    }
+
+    /// Each channel's last sound is the end of a whole fade, so its last frames are at the fade's lowest gains, and it
+    /// rendered silence after that before output stopped.
+    static func expectFadedToSilence(_ rendered: [[Float]], rate: Double) {
+        let ramp = ToneSweepPlan().rampFrames(sampleRate: rate)
+        var sounded = false
+        for (c, channel) in rendered.enumerated() {
+            guard let last = channel.lastIndex(where: { $0 != 0 }) else { continue }
+            sounded = true
+            // The last ten frames of a fade have gains of at most 10 / ramp.
+            let tail = channel[max(0, last - 9)...last].map(abs).max() ?? 0
+            #expect(tail <= ToneSweepPlan().amplitude * 10 / Float(ramp) + 1e-6, "channel \(c + 1)")
+            #expect(channel.count > last + 1, "channel \(c + 1) rendered silence before output stopped")
+        }
+        #expect(sounded)
+    }
+
+    @Test("The sweep's last tone fades all the way to silence before output stops", arguments: rates)
+    func fadeBeforeStop(rate: Double) async throws {
+        let device = SlowOutput(channels: 2, rate: rate)
+        let puller = device.startPulling()
+        let result = try await ToneSweep.run(on: device, plan: ToneSweepPlan()) { _ in
+            try? await Task.sleep(for: .milliseconds(100))
+            return .heard
+        }
+        #expect(!device.isOutputRunning)
+        device.finish()
+        await puller.value
+        #expect(result.results.map(\.usbReturn) == [1, 2] && !result.canceled)
+        Self.expectFadedToSilence(device.rendered, rate: rate)
+    }
+
+    @Test("A canceled sweep still fades to silence, then stops output", arguments: rates)
+    func cancelFadesOut(rate: Double) async throws {
+        let device = SlowOutput(channels: 2, rate: rate)
+        let puller = device.startPulling()
+        let task = Task {
+            try await ToneSweep.run(on: device, plan: ToneSweepPlan()) { usbReturn in
+                try? await Task.sleep(for: .milliseconds(100))
+                if usbReturn == 2 {
+                    // The person taps Stop while the second tone plays.
+                    withUnsafeCurrentTask { $0?.cancel() }
+                    try? await Task.sleep(for: .seconds(60))
+                }
+                return .heard
+            }
+        }
+        let result = try await task.value
+        #expect(!device.isOutputRunning)
+        device.finish()
+        await puller.value
+        #expect(result.results == [ToneResult(usbReturn: 1, answer: .heard)] && result.canceled)
+        Self.expectFadedToSilence(device.rendered, rate: rate)
+    }
+
     @Test("A device with no outputs: nothing starts")
     func noOutputs() async {
         let device = FakeAudioDevice(inputChannelCount: 2, outputChannelCount: 0)
