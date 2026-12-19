@@ -20,6 +20,7 @@ let package = Package(
         .library(name: "Appearance", targets: ["Appearance"]),
         .library(name: "Meters", targets: ["Meters"]),
         .library(name: "MixerDiagnostics", targets: ["MixerDiagnostics"]),
+        .library(name: "MixerDiagnosticsLive", targets: ["MixerDiagnosticsLive"]),
     ],
     targets: [
         // The audio I/O boundary and a fake device. No platform audio frameworks.
@@ -50,6 +51,9 @@ let package = Package(
         // Mixer Check's diagnostics (#71): every check's logic, its results and in-memory fakes. Pure, so it builds and
         // tests on Linux; the Apple adapters come in their own module.
         .target(name: "MixerDiagnostics", dependencies: ["AudioIO"]),
+        // Mixer Check's Apple adapters (#71): the live device facts, the audio route probes and the audio devices on iOS
+        // and the Mac. Every file is behind an OS or framework check, so on Linux this builds empty.
+        .target(name: "MixerDiagnosticsLive", dependencies: ["MixerDiagnostics", "AudioIO", "CoreAudioIO", "MixerLink"]),
         .testTarget(name: "AudioIOTests", dependencies: ["AudioIO"]),
         .testTarget(name: "BroadcastWaveTests", dependencies: ["BroadcastWave"]),
         .testTarget(name: "OSCTests", dependencies: ["OSC"]),
@@ -62,5 +66,7 @@ let package = Package(
         .testTarget(name: "AppearanceTests", dependencies: ["Appearance"]),
         .testTarget(name: "MetersTests", dependencies: ["Meters"]),
         .testTarget(name: "MixerDiagnosticsTests", dependencies: ["MixerDiagnostics", "AudioIO"]),
+        // macOS only: on Linux it builds empty.
+        .testTarget(name: "MixerDiagnosticsLiveTests", dependencies: ["MixerDiagnosticsLive", "MixerDiagnostics", "CoreAudioIO", "MixerLink"]),
     ]
 )
