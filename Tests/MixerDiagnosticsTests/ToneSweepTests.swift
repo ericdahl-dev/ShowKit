@@ -295,9 +295,52 @@ struct ToneSweepTests {
         #expect(asked.all.isEmpty)
     }
 
+    /// An output that counts its starts and renders nothing.
+    final class CountingOutput: AudioOutputDevice {
+        let name = "Counts"
+        let outputChannelCount = 2
+        let sampleRate = 48_000.0
+        private let count = Atomic<Int>(0)
+        var starts: Int { count.load(ordering: .relaxed) }
+        func start(output: @escaping AudioOutputHandler) throws { count.add(1, ordering: .relaxed) }
+        func stopOutput() {}
+    }
+
+    static let invalidPlans: [ToneSweepPlan] = [
+        ToneSweepPlan(levelDBFS: .nan), ToneSweepPlan(levelDBFS: .infinity), ToneSweepPlan(levelDBFS: -.infinity),
+        ToneSweepPlan(levelDBFS: -11.9), ToneSweepPlan(levelDBFS: 0), ToneSweepPlan(levelDBFS: 6),
+        ToneSweepPlan(frequency: .nan), ToneSweepPlan(frequency: .infinity), ToneSweepPlan(frequency: 0),
+        ToneSweepPlan(frequency: -1_000),
+        ToneSweepPlan(rampMilliseconds: -1), ToneSweepPlan(rampMilliseconds: .nan), ToneSweepPlan(rampMilliseconds: .infinity),
+    ]
+
+    @Test("A plan louder than -12 dBFS, or with a frequency or ramp that can't play, is refused: nothing starts or renders",
+          arguments: invalidPlans)
+    func invalidPlan(plan: ToneSweepPlan) async {
+        let device = CountingOutput()
+        let asked = Asked()
+        await #expect(throws: ToneSweepProblem.invalidPlan) {
+            try await ToneSweep.run(on: device, plan: plan) { usbReturn in
+                asked.seen.withLock { $0.append((usbReturn, nil)) }
+                return .heard
+            }
+        }
+        #expect(device.starts == 0)
+        #expect(asked.all.isEmpty)
+    }
+
+    @Test("-12 dBFS, the loudest allowed, and a ramp of 0 ms both play")
+    func loudestPlan() async throws {
+        for plan in [ToneSweepPlan(levelDBFS: -12), ToneSweepPlan(rampMilliseconds: 0)] {
+            let device = CountingOutput()
+            let result = try await ToneSweep.run(on: device, plan: plan) { _ in .heard }
+            #expect(device.starts == 1 && result.results.count == 2)
+        }
+    }
+
     @Test("Answers and problems have stable codes")
     func codes() {
         #expect(ToneAnswer.allCases.map(\.rawValue) == ["heard", "notHeard", "skipped"])
-        #expect(ToneSweepProblem.allCases.map(\.rawValue) == ["noOutput", "outputDidNotStart"])
+        #expect(ToneSweepProblem.allCases.map(\.rawValue) == ["noOutput", "outputDidNotStart", "invalidPlan"])
     }
 }
