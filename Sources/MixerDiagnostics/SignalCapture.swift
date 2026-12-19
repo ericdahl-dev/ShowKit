@@ -13,10 +13,14 @@ public struct CaptureSettings: Sendable, Equatable {
     public var clipLevel: Float
     /// A channel whose peak reaches this has signal.
     public var signalThresholdDBFS: Double
+    /// A break in the stream longer than this is a dropout: 50 ms, as ShowRecorder's Capture counts a gap in a Take, so
+    /// the check and a recording agree.
+    public var dropoutThresholdSeconds: Double
 
-    public init(clipLevel: Float = 0.999, signalThresholdDBFS: Double = -60) {
+    public init(clipLevel: Float = 0.999, signalThresholdDBFS: Double = -60, dropoutThresholdSeconds: Double = 0.05) {
         self.clipLevel = clipLevel
         self.signalThresholdDBFS = signalThresholdDBFS
+        self.dropoutThresholdSeconds = dropoutThresholdSeconds
     }
 
     public static let standard = CaptureSettings()
@@ -51,7 +55,8 @@ public struct CaptureSummary: Sendable, Equatable, Codable {
     /// Frames received, over every block.
     public var frames: Int
     public var blocks: Int
-    /// Breaks in the stream: blocks whose host time came later than the previous block's end.
+    /// Breaks in the stream: blocks whose host time came later than the previous block's end by more than the dropout
+    /// threshold (50 ms).
     public var dropouts: Int
     /// The frames those breaks left out, from the host time.
     public var droppedFrames: Int
@@ -102,6 +107,8 @@ public final class SignalCapture: @unchecked Sendable {
     private let sumsOfSquares: UnsafeMutablePointer<Double>
     private let channelFrames: UnsafeMutablePointer<Int>
     private let clipped: UnsafeMutablePointer<Int>
+    /// The dropout threshold in frames, worked out once here: a gap must be longer than this.
+    private let dropoutThresholdFrames: Int
 
     /// - Parameter hostTicksPerSecond: how many host-time ticks make a second on this device (24 MHz on Apple
     ///   silicon), to turn a block's host time into frames.
@@ -111,6 +118,7 @@ public final class SignalCapture: @unchecked Sendable {
         self.sampleRate = sampleRate
         self.hostTicksPerSecond = hostTicksPerSecond
         self.settings = settings
+        dropoutThresholdFrames = Int(sampleRate * settings.dropoutThresholdSeconds)
         counters = .allocate(capacity: 1)
         counters.initialize(to: Counters())
         let capacity = max(channelCount, 1)
@@ -169,9 +177,10 @@ public final class SignalCapture: @unchecked Sendable {
         }
     }
 
-    /// Notes a dropout when this block starts later than the previous one ended, by more than half the previous block.
-    /// The expected time comes from the previous block's own host time, so rounding never adds up over a long run. A
-    /// block without a host time (0), or one earlier than the previous, is never a dropout.
+    /// Notes a dropout when this block starts later than the previous one ended, by more frames than the dropout
+    /// threshold, as ShowRecorder's Capture does. The expected time comes from the previous block's own host time, so
+    /// rounding never adds up over a long run. A block without a host time (0), or one earlier than the previous, is
+    /// never a dropout.
     private func countTime(of block: AudioBlock) {
         let last = counters.pointee.lastHostTime
         let lastFrames = counters.pointee.lastFrameCount
@@ -179,10 +188,10 @@ public final class SignalCapture: @unchecked Sendable {
         counters.pointee.lastFrameCount = block.frameCount
         guard last != 0, block.hostTime > last, lastFrames > 0 else { return }
         let elapsedFrames = Double(block.hostTime - last) / hostTicksPerSecond * sampleRate
-        let gap = elapsedFrames - Double(lastFrames)
-        guard gap > Double(lastFrames) / 2 else { return }
+        let gap = Int((elapsedFrames - Double(lastFrames)).rounded())
+        guard gap > dropoutThresholdFrames else { return }
         counters.pointee.dropouts += 1
-        counters.pointee.droppedFrames += Int(gap.rounded())
+        counters.pointee.droppedFrames += gap
     }
 
     /// The capture so far. Call only after the device's `stop()` has returned.
