@@ -35,8 +35,8 @@ public enum USBCPorts {
     }
 
     /// iPhones with USB-C: the 15 and 15 Plus (15,4 and 15,5), the 15 Pro (16,x), the 16 family and 16e (17,x) and the
-    /// 17 family and Air (18,1 to 18,4). Every iPhone before them has Lightning (or the older dock connector).
-    private static let usbCPhones: [Int: Set<Int>] = [15: [4, 5], 16: [1, 2], 17: [1, 2, 3, 4, 5], 18: [1, 2, 3, 4]]
+    /// 17 family and Air (18,1 to 18,4) and the 17e (18,5). Every iPhone before them has Lightning (or the older dock connector).
+    private static let usbCPhones: [Int: Set<Int>] = [15: [4, 5], 16: [1, 2], 17: [1, 2, 3, 4, 5], 18: [1, 2, 3, 4, 5]]
 
     private static func iPhone(_ model: Model) -> Bool? {
         if usbCPhones[model.major]?.contains(model.minor) == true { return true }
