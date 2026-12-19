@@ -7,6 +7,23 @@ public enum DevicePlatform: String, Sendable, Equatable, Hashable, Codable, Case
     case iPhone
     case iPad
     case mac
+
+    /// The platform a model identifier's family names: "iPhone16,1" an iPhone, "iPad13,18" an iPad, and a Mac family
+    /// ("Mac14,2", "MacBookPro18,3", "Macmini9,1", "iMac24,1", or a virtual Mac's "VirtualMac2,1") a Mac. Nil for any
+    /// other, including a Simulator's bare "arm64".
+    public init?(modelIdentifier: String) {
+        guard let digits = modelIdentifier.firstIndex(where: \.isNumber) else { return nil }
+        let family = modelIdentifier[..<digits]
+        if family == "iPhone" {
+            self = .iPhone
+        } else if family == "iPad" {
+            self = .iPad
+        } else if family.contains("Mac") || family.contains("mac") {
+            self = .mac
+        } else {
+            return nil
+        }
+    }
 }
 
 /// This device, as the report shows it.
@@ -24,6 +41,11 @@ public struct DeviceFacts: Sendable, Equatable, Codable {
         self.modelIdentifier = modelIdentifier
         self.osVersion = osVersion
         self.hasUSBC = hasUSBC
+    }
+
+    /// An OS version as the report shows it: "26.2", with the patch only when there is one ("26.1.3").
+    public static func osVersion(major: Int, minor: Int, patch: Int) -> String {
+        patch > 0 ? "\(major).\(minor).\(patch)" : "\(major).\(minor)"
     }
 
     /// Facts with the port looked up from the model identifier.

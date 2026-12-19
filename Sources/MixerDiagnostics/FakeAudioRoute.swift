@@ -18,6 +18,8 @@ public final class FakeAudioRoute: AudioRouteProbe {
     private let failingRates: [Double: RouteProblem]
     private let routeProblem: RouteProblem?
     private let restoreWorks: Bool
+    /// Whether the rate check may try rates here; false acts like the Mac probe before the person opts in.
+    public let triesRates: Bool
 
     /// - Parameters:
     ///   - route: the route it starts with; nil for none.
@@ -25,13 +27,15 @@ public final class FakeAudioRoute: AudioRouteProbe {
     ///   - failingRates: rates whose trial throws the given problem, leaving the route where it is.
     ///   - routeProblem: what reading the route throws, if anything.
     ///   - restoreWorks: false for a route that stays where it is when restored.
+    ///   - triesRates: false for a route the rate check mustn't change (the Mac's, unless the person opts in).
     public init(route: USBAudioFacts?, offeredRates: [Double] = [], failingRates: [Double: RouteProblem] = [:],
-                routeProblem: RouteProblem? = nil, restoreWorks: Bool = true) {
+                routeProblem: RouteProblem? = nil, restoreWorks: Bool = true, triesRates: Bool = true) {
         state = Mutex(State(route: route))
         self.offeredRates = offeredRates
         self.failingRates = failingRates
         self.routeProblem = routeProblem
         self.restoreWorks = restoreWorks
+        self.triesRates = triesRates
     }
 
     /// The rates tried, in order.
