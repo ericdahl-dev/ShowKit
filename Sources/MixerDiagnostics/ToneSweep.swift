@@ -109,7 +109,7 @@ public final class ToneRenderer: @unchecked Sendable {
     }
 
     /// Fills one block. Real-time safe: no allocation, no locks.
-    public func render(_ block: AudioOutputBlock) {
+    func render(_ block: AudioOutputBlock) {
         let target = target.load(ordering: .relaxed)
         var s = state.pointee
         for frame in 0..<block.frameCount {
