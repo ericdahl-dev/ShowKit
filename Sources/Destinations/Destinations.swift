@@ -113,16 +113,18 @@ public enum DriveStatus: Equatable, Sendable {
 /// The free space a write can count on, from a volume's two figures. The "important usage" figure counts purgeable
 /// space the system may not free in time, so trusting it alone let low-space checks pass and the write then fail
 /// (NSCocoaErrorDomain 640, ShowRecorder #992): the smaller figure wins. A volume that reports no important figure
-/// (nil, or 0 as external Drives do) gives the plain one; a missing plain figure leaves the important one.
+/// (nil, or 0 as external Drives do) gives the plain one; a missing plain figure leaves the important one. Never below 0.
 func usableBytes(important: Int64?, plain: Int?) -> Int64 {
     let important = important.flatMap { $0 > 0 ? $0 : nil }
     let plain = plain.map(Int64.init)
+    let usable: Int64
     switch (important, plain) {
-    case let (important?, plain?): return min(important, plain)
-    case let (important?, nil): return important
-    case let (nil, plain?): return plain
-    case (nil, nil): return 0
+    case let (important?, plain?): usable = min(important, plain)
+    case let (important?, nil): usable = important
+    case let (nil, plain?): usable = plain
+    case (nil, nil): usable = 0
     }
+    return max(0, usable)
 }
 
 // Security-scoped bookmarks exist only in Apple's Foundation, so the store is left out elsewhere (Linux, #13).
@@ -270,8 +272,23 @@ public struct DriveFolderStore: Sendable {
     /// Free space on the volume holding `url` (for example the Device's Documents folder): the smaller of its two
     /// figures (`usableBytes(important:plain:)`).
     public static func availableBytes(at url: URL) -> Int64 {
+        availableBytes(at: url, figures: volumeFigures(at:))
+    }
+
+    /// `availableBytes(at:)` with the figures read by `figures`, so a test can hand it two figures that differ (#66):
+    /// a volume's real figures can't be chosen.
+    static func availableBytes(at url: URL, figures: (URL) -> VolumeFigures) -> Int64 {
+        let figures = figures(url)
+        return usableBytes(important: figures.important, plain: figures.plain)
+    }
+
+    /// A volume's two free-space figures, as `URLResourceValues` gives them: nil for one it doesn't report.
+    typealias VolumeFigures = (important: Int64?, plain: Int?)
+
+    /// The two free-space figures of the volume holding `url`.
+    static func volumeFigures(at url: URL) -> VolumeFigures {
         let values = try? url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey])
-        return usableBytes(important: values?.volumeAvailableCapacityForImportantUsage, plain: values?.volumeAvailableCapacity)
+        return (values?.volumeAvailableCapacityForImportantUsage, values?.volumeAvailableCapacity)
     }
 
     /// Free space where `folder` is, or will be once it's made: until then, read at its nearest existing parent.
