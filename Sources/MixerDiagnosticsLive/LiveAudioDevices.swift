@@ -70,7 +70,8 @@ public enum LiveAudioDevices {
         do {
             return try EngineOutputDevice(name: name)
         } catch {
-            throw .noRoute
+            // The route is there but the engine wouldn't start on it, as on the Mac.
+            throw .sessionFailed
         }
     }
     #else
