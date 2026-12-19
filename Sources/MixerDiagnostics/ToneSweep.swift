@@ -43,6 +43,9 @@ public final class ToneRenderer: @unchecked Sendable {
 
     /// The output channel to play, from 0; -1 for none. Set by any thread, read by the render.
     private let target = Atomic<Int>(-1)
+    /// Set by the render at the end of every block: true once the tone is stopped and its fade is done, so the output is
+    /// fully silent. True before the first block, when nothing has sounded.
+    private let silent = Atomic<Bool>(true)
 
     /// The render's own state, touched only on the audio thread. Behind a pointer so it runs no exclusivity checks.
     private struct RenderState {
@@ -82,6 +85,9 @@ public final class ToneRenderer: @unchecked Sendable {
     /// Fades the tone out.
     public func stop() { play(usbReturn: nil) }
 
+    /// Whether the last block rendered ended with the tone stopped and fully faded out.
+    var isSilent: Bool { silent.load(ordering: .relaxed) }
+
     /// The output handler to start the device with.
     public var handler: AudioOutputHandler { Self.makeHandler(self) }
 
@@ -112,6 +118,7 @@ public final class ToneRenderer: @unchecked Sendable {
             if s.phase >= 1 { s.phase -= 1 }
         }
         state.pointee = s
+        silent.store(target < 0 && s.position == 0, ordering: .relaxed)
     }
 }
 
@@ -167,8 +174,20 @@ public enum ToneSweep {
     ///
     /// `ask` gets the USB return (from 1) and must return when its task is canceled. On cancel no further return is
     /// played, the answer being asked for is left out, and output still stops: it stops on every way out once started.
+    /// Before it stops, the sweep waits for the renderer to finish the fade to silence, for up to `fadeTimeout`, so an
+    /// output that renders late still ends without a click.
     public static func run(on device: any AudioOutputDevice, plan: ToneSweepPlan,
                            ask: @Sendable (Int) async -> ToneAnswer) async throws(ToneSweepProblem) -> ToneSweepResult {
+        try await run(on: device, plan: plan, fadeTimeout: fadeTimeout, ask: ask)
+    }
+
+    /// The longest the sweep waits for the last fade before it stops output anyway, for an output that has stopped
+    /// rendering. A device rendering in real time finishes the fade in the ramp's 10 ms.
+    static let fadeTimeout = Duration.seconds(2)
+
+    /// `run`, with the fade's timeout set by a test.
+    static func run(on device: any AudioOutputDevice, plan: ToneSweepPlan, fadeTimeout: Duration,
+                    ask: @Sendable (Int) async -> ToneAnswer) async throws(ToneSweepProblem) -> ToneSweepResult {
         let channelCount = device.outputChannelCount
         guard channelCount > 0 else { throw .noOutput }
         let returns = (plan.usbReturns ?? Array(1...channelCount)).filter { (1...channelCount).contains($0) }
@@ -196,11 +215,17 @@ public enum ToneSweep {
             results.append(ToneResult(usbReturn: usbReturn, answer: answer))
         }
 
-        // Fade out before output stops, so it ends without a click. The wait runs in a task of its own, so a canceled
-        // sweep fades out too.
+        // Fade out before output stops, so it ends without a click: wait until the renderer says its output is silent,
+        // or the timeout passes. The wait runs in an unstructured task, which doesn't inherit cancellation, so a
+        // canceled sweep fades out too.
         renderer.stop()
-        let fade = Duration.milliseconds(Int64((plan.rampMilliseconds * 2).rounded(.up)))
-        await Task { try? await Task.sleep(for: fade) }.value
+        await Task {
+            let clock = ContinuousClock()
+            let deadline = clock.now.advanced(by: fadeTimeout)
+            while !renderer.isSilent, clock.now < deadline {
+                try? await Task.sleep(for: .milliseconds(1))
+            }
+        }.value
         return ToneSweepResult(frequency: plan.frequency, levelDBFS: plan.levelDBFS, sampleRate: device.sampleRate,
                                results: results, canceled: canceled)
     }

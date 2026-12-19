@@ -117,7 +117,8 @@ struct ToneSweepTests {
         let device = FakeAudioDevice(inputChannelCount: 0, outputChannelCount: 4, sampleRate: rate)
         let asked = Asked()
         let answers: [Int: ToneAnswer] = [1: .heard, 2: .notHeard, 3: .skipped, 4: .heard]
-        let result = try await ToneSweep.run(on: device, plan: ToneSweepPlan()) { usbReturn in
+        // Nothing pulls once the last answer is in, so the fade never finishes: a short timeout keeps the test quick.
+        let result = try await ToneSweep.run(on: device, plan: ToneSweepPlan(), fadeTimeout: .milliseconds(20)) { usbReturn in
             #expect(device.isOutputRunning)
             let out = Self.pull(device, frames: Int(rate / 20))
             asked.seen.withLock { $0.append((usbReturn, Self.sounding(out))) }
