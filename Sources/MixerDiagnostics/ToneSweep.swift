@@ -26,12 +26,23 @@ public struct ToneSweepPlan: Sendable, Equatable, Codable {
     /// The loudest level a plan may ask for. The tone goes to the Mixer's returns, so a mistake here mustn't be loud.
     public static let maximumLevelDBFS = -12.0
 
+    /// The longest fade a plan may ask for. A fade's length in frames is an `Int`, so a finite but enormous ramp would
+    /// trap in `rampFrames`; a second is far longer than any fade the sweep needs.
+    public static let maximumRampMilliseconds = 1_000.0
+
     /// Whether the sweep will play this plan: a finite level no louder than `maximumLevelDBFS`, a finite frequency above
-    /// 0 and a finite ramp of 0 ms or more.
+    /// 0 and a ramp from 0 to `maximumRampMilliseconds`. The frequency must also be below the device's Nyquist
+    /// frequency, which `ToneSweep.run` checks once it knows the device's rate.
     public var isValid: Bool {
         levelDBFS.isFinite && levelDBFS <= Self.maximumLevelDBFS
             && frequency.isFinite && frequency > 0
-            && rampMilliseconds.isFinite && rampMilliseconds >= 0
+            && rampMilliseconds.isFinite && rampMilliseconds >= 0 && rampMilliseconds <= Self.maximumRampMilliseconds
+    }
+
+    /// Whether the plan's tone can play at `sampleRate`: below its Nyquist frequency (half the rate). A rate of 0 or one
+    /// that isn't finite plays nothing.
+    public func plays(atSampleRate sampleRate: Double) -> Bool {
+        sampleRate.isFinite && sampleRate > 0 && frequency < sampleRate / 2
     }
 
     /// The tone's peak sample.
@@ -88,9 +99,15 @@ public final class ToneRenderer: @unchecked Sendable {
     deinit { state.deallocate() }
 
     /// Plays the tone on `usbReturn` (from 1), or nothing for nil. A return the device doesn't have plays nothing.
+    ///
+    /// Playing a return clears the silent flag before the new target is stored, so a poll right after this call (or a
+    /// cancel that stops at once) never reads the silence of a block rendered before it and stops output while the next
+    /// block fades in. Only the render sets the flag again, once its fade is done.
     public func play(usbReturn: Int?) {
         let channel = usbReturn.map { $0 - 1 } ?? -1
-        target.store(channel >= 0 && channel < channelCount ? channel : -1, ordering: .relaxed)
+        let resolved = channel >= 0 && channel < channelCount ? channel : -1
+        if resolved >= 0 { silent.store(false, ordering: .relaxed) }
+        target.store(resolved, ordering: .relaxed)
     }
 
     /// Fades the tone out.
@@ -177,15 +194,16 @@ public enum ToneSweepProblem: String, Error, Sendable, Equatable, Hashable, Coda
     /// Starting the device's output threw.
     case outputDidNotStart
     /// The plan can't be played safely: its level is above -12 dBFS or not a finite number, its frequency isn't a finite
-    /// number above 0, or its ramp isn't a finite number of 0 or more.
+    /// number above 0 and below the device's Nyquist frequency (or the device has no sample rate), or its ramp isn't
+    /// from 0 to 1,000 ms.
     case invalidPlan
 }
 
 /// Runs the tone sweep.
 public enum ToneSweep {
     /// Plays the plan's tone on each return in turn, each until `ask` returns the person's answer for it, then fades
-    /// out and stops output. A plan that isn't valid (`ToneSweepPlan.isValid`) throws `invalidPlan` before anything
-    /// starts.
+    /// out and stops output. A plan that isn't valid (`ToneSweepPlan.isValid`), or whose frequency is at or above the
+    /// device's Nyquist frequency, throws `invalidPlan` before anything starts.
     ///
     /// `ask` gets the USB return (from 1) and must return when its task is canceled. On cancel no further return is
     /// played, the answer being asked for is left out, and output still stops: it stops on every way out once started.
@@ -203,7 +221,7 @@ public enum ToneSweep {
     /// `run`, with the fade's timeout set by a test.
     static func run(on device: any AudioOutputDevice, plan: ToneSweepPlan, fadeTimeout: Duration,
                     ask: @Sendable (Int) async -> ToneAnswer) async throws(ToneSweepProblem) -> ToneSweepResult {
-        guard plan.isValid else { throw .invalidPlan }
+        guard plan.isValid, plan.plays(atSampleRate: device.sampleRate) else { throw .invalidPlan }
         let channelCount = device.outputChannelCount
         guard channelCount > 0 else { throw .noOutput }
         let returns = (plan.usbReturns ?? Array(1...channelCount)).filter { (1...channelCount).contains($0) }
