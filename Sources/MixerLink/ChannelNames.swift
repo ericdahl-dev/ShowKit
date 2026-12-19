@@ -11,7 +11,7 @@ import OSC
 
 /// What a channel name on the Mixer may hold.
 public enum MixerChannelName {
-    /// The longest name a channel keeps: 12 characters on the X Air and the X32.
+    /// The longest name a channel keeps: 12 bytes of UTF-8 on the X Air and the X32 (12 plain letters; "é" takes two).
     public static let maxLength = 12
 
     /// Whether `name` can be written as it is: at most `maxLength` bytes of UTF-8, so a desk that keeps 12 characters
