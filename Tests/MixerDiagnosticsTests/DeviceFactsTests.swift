@@ -9,7 +9,7 @@ struct DeviceFactsTests {
     @Test("iPhones from the iPhone 15 on have USB-C", arguments: [
         "iPhone15,4", "iPhone15,5", "iPhone16,1", "iPhone16,2",
         "iPhone17,1", "iPhone17,2", "iPhone17,3", "iPhone17,4", "iPhone17,5",
-        "iPhone18,1", "iPhone18,2", "iPhone18,3", "iPhone18,4",
+        "iPhone18,1", "iPhone18,2", "iPhone18,3", "iPhone18,4", "iPhone18,5",
     ])
     func usbCPhones(_ model: String) {
         #expect(USBCPorts.hasUSBC(modelIdentifier: model) == true)
