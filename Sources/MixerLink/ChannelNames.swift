@@ -1,4 +1,5 @@
 #if canImport(Network)
+import Foundation
 import OSC
 #endif
 
@@ -49,7 +50,8 @@ extension MixerQueries {
 
     func setChannelName(_ name: String, of channel: Int, count: Int) async throws(MixerLinkProblem) -> String {
         guard MixerChannelName.isWritable(name) else {
-            throw .other("A channel name holds at most \(MixerChannelName.maxLength) characters")
+            let most = MixerChannelName.maxLength
+            throw .other("A channel name holds at most \(most) bytes (\(most) plain letters; \"é\" takes two)")
         }
         guard count > 0, (1...count).contains(channel) else { throw .other("This mixer has no input channel \(channel)") }
         await client.send(OSCMessage(Self.channelNameAddress(channel), [.string(name)]))
