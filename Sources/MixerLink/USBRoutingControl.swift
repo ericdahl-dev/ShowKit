@@ -66,10 +66,10 @@ extension X32Driver: USBRoutingControl {
         }
         for block in routing.cardBlocks.keys.sorted() {
             let bank = routing.cardBlocks[block]!
-            for out in X32CardRouting.userOuts(ofBank: bank) ?? 1...0 {
+            for out in X32CardRouting.userOuts(ofBank: bank).map(Array.init) ?? [] {
                 routing.userOuts[out] = Int(try await queries.int(at: Self.userOutAddress(out)))
             }
-            for input in X32CardRouting.userIns(ofBank: bank) ?? 1...0 {
+            for input in X32CardRouting.userIns(ofBank: bank).map(Array.init) ?? [] {
                 routing.userIns[input] = Int(try await queries.int(at: Self.userInAddress(input)))
             }
         }
