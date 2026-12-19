@@ -127,6 +127,15 @@ struct ChannelNameControlTests {
         #expect(mixer.writes.isEmpty)
     }
 
+    @Test("The refusal counts bytes, as the check does, so a short name with a dash that takes three explains itself")
+    func refusalSaysBytes() async throws {
+        let mixer = try await FakeXAirMixer(Self.xAirState())
+        await #expect(throws: MixerLinkProblem.other("A channel name holds at most 12 bytes (12 plain letters; \"é\" takes two)")) {
+            try await Self.xAir(mixer).setChannelName("Lead–Vocals", of: 3)
+        }
+        #expect(mixer.writes.isEmpty)
+    }
+
     @Test("A channel the Mixer doesn't have is refused, and nothing is sent or asked", arguments: [0, 17, -1])
     func refusesChannel(channel: Int) async throws {
         let mixer = try await FakeXAirMixer(Self.xAirState())
