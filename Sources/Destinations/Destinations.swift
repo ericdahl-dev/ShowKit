@@ -279,7 +279,7 @@ public struct DriveFolderStore: Sendable {
     /// a volume's real figures can't be chosen.
     static func availableBytes(at url: URL, figures: (URL) -> VolumeFigures) -> Int64 {
         let figures = figures(url)
-        return usableBytes(important: nil, plain: figures.plain)
+        return usableBytes(important: figures.important, plain: nil)
     }
 
     /// A volume's two free-space figures, as `URLResourceValues` gives them: nil for one it doesn't report.
@@ -287,7 +287,7 @@ public struct DriveFolderStore: Sendable {
 
     /// The two free-space figures of the volume holding `url`.
     static func volumeFigures(at url: URL) -> VolumeFigures {
-        let values = try? url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+        let values = try? url.resourceValues(forKeys: [.volumeAvailableCapacityKey])
         return (values?.volumeAvailableCapacityForImportantUsage, values?.volumeAvailableCapacity)
     }
 
