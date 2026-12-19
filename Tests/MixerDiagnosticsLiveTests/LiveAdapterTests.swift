@@ -8,8 +8,14 @@ import Testing
 
 /// Smoke tests of the Apple adapters (#71) on the Mac. A CI runner is a virtual Mac, usually with no audio interface, so
 /// these check that the adapters run and never change anything; only a real device with a Mixer checks them for real.
+/// The probes here skip the microphone permission (`granted`): an unbundled test process on a runner can't answer the
+/// prompt. The permission decision itself is tested in MixerDiagnosticsTests (`MicrophonePermissionTests`).
 @Suite("Mixer diagnostics: live adapters on the Mac")
 struct LiveAdapterTests {
+    static func probe(triesRates: Bool = false) -> CoreAudioRouteProbe {
+        CoreAudioRouteProbe(triesRates: triesRates) { () async throws(RouteProblem) in }
+    }
+
     @Test("The live device facts name a Mac, its model and its OS")
     func deviceFacts() {
         let facts = LiveDeviceFacts().deviceFacts()
@@ -21,7 +27,7 @@ struct LiveAdapterTests {
 
     @Test("Reading the route on a Mac with or without an interface returns facts or nil, and never crashes")
     func route() async {
-        let probe = CoreAudioRouteProbe()
+        let probe = Self.probe()
         do {
             if let facts = try await probe.route() {
                 #expect(!facts.name.isEmpty)
@@ -36,7 +42,7 @@ struct LiveAdapterTests {
 
     @Test("The Mac probe doesn't try rates unless asked, so the rate check leaves the interface as it was")
     func ratesNotTriedByDefault() async throws {
-        let probe = CoreAudioRouteProbe()
+        let probe = Self.probe()
         #expect(!probe.triesRates)
         #expect(CoreAudioRouteProbe(triesRates: true).triesRates)
         guard let before = try? await probe.route() else { return }

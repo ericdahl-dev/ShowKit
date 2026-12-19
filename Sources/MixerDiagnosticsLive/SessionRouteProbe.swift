@@ -19,21 +19,11 @@ public enum MixerCheckAudioSession {
         try session.setCategory(.playAndRecord, mode: .measurement, options: [])
         try session.setActive(true)
     }
-
-    /// Throws `microphoneDenied` when the person said no to the microphone, asking first when they haven't been asked.
-    static func requireMicrophone() async throws(RouteProblem) {
-        switch AVAudioApplication.shared.recordPermission {
-        case .denied: throw .microphoneDenied
-        case .granted: return
-        default:
-            guard await AVAudioApplication.requestRecordPermission() else { throw .microphoneDenied }
-        }
-    }
 }
 
 /// The USB audio route on iOS (#71), from the shared audio session.
 ///
-/// `route()` sets up the session (`MixerCheckAudioSession`) and reads the current route: the input port's name and
+/// `route()` asks for the microphone first (`LiveAudioDevices.requireMicrophone`), then sets up the session (`MixerCheckAudioSession`) and reads the current route: the input port's name and
 /// type (`isUSB` is port type `.usbAudio`), the channel counts and the current rate. iOS doesn't list the rates a route
 /// offers, so `advertisedRates` is nil and every rate is tried. `trial` asks for the rate as the session's preferred
 /// rate, reactivates the session and reads back the rate and the route; `restore` puts back the preferred rate the
@@ -45,7 +35,7 @@ public final class SessionRouteProbe: AudioRouteProbe {
     public init() {}
 
     public func route() async throws(RouteProblem) -> USBAudioFacts? {
-        try await MixerCheckAudioSession.requireMicrophone()
+        try await LiveAudioDevices.requireMicrophone()
         do {
             try MixerCheckAudioSession.activate()
         } catch {

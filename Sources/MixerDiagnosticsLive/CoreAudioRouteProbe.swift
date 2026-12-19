@@ -7,6 +7,9 @@ import Synchronization
 
 /// The USB audio route on the Mac (#71), from Core Audio: the interface chosen by UID, or the default input device.
 ///
+/// `route()` asks for the microphone first (`LiveAudioDevices.requireMicrophone`) and throws `microphoneDenied` when the
+/// person says no, so a first run doesn't capture silence while macOS is still asking and report no signal.
+///
 /// A rate trial on the Mac changes the interface's rate for every app on it (Audio MIDI Setup), so trying rates is
 /// opt-in: `triesRates` is false unless the person chose "Try each rate". Then `RateProbe` asks for no rate and restores
 /// nothing, and notes each rate the interface lists as not tried. When the person opts in, each trial sets the rate
@@ -18,16 +21,27 @@ import Synchronization
 public final class CoreAudioRouteProbe: AudioRouteProbe {
     public let triesRates: Bool
     private let pinnedUID: Mutex<String?>
+    private let requireMicrophone: @Sendable () async throws(RouteProblem) -> Void
 
     /// - Parameters:
     ///   - deviceUID: the interface to check; nil for the default input device.
     ///   - triesRates: whether the rate check may change the interface's rate. False unless the person opted in.
-    public init(deviceUID: String? = nil, triesRates: Bool = false) {
+    public convenience init(deviceUID: String? = nil, triesRates: Bool = false) {
+        self.init(deviceUID: deviceUID, triesRates: triesRates) { () async throws(RouteProblem) in
+            try await LiveAudioDevices.requireMicrophone()
+        }
+    }
+
+    /// For tests: `requireMicrophone` stands in for the permission check, so a CI runner never shows a prompt.
+    init(deviceUID: String? = nil, triesRates: Bool = false,
+         requireMicrophone: @escaping @Sendable () async throws(RouteProblem) -> Void) {
         pinnedUID = Mutex(deviceUID)
         self.triesRates = triesRates
+        self.requireMicrophone = requireMicrophone
     }
 
     public func route() async throws(RouteProblem) -> USBAudioFacts? {
+        try await requireMicrophone()
         guard let device = device() else { return nil }
         return Self.facts(of: device)
     }

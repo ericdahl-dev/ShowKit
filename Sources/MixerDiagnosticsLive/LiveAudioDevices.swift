@@ -23,9 +23,25 @@ public enum LiveAudioDevices {
         return ticks
     }
 
+    /// The microphone permission as it stands, on iOS and the Mac. A case AVFAudio adds later counts as not asked yet.
+    static var microphonePermission: MicrophonePermission {
+        switch AVAudioApplication.shared.recordPermission {
+        case .granted: .granted
+        case .denied: .denied
+        default: .undetermined
+        }
+    }
+
+    /// Throws `microphoneDenied` when the person said no to the microphone, asking first when they haven't been asked
+    /// (`AVAudioApplication.requestRecordPermission`, on iOS and on macOS 14 and later). The route check calls this
+    /// before anything is captured, on both platforms.
+    static func requireMicrophone() async throws(RouteProblem) {
+        try await microphonePermission.require { await AVAudioApplication.requestRecordPermission() }
+    }
+
     /// Throws `microphoneDenied` when the person said no to the microphone. Doesn't ask: the route check asks first.
     static func requireMicrophoneNotDenied() throws(RouteProblem) {
-        if AVAudioApplication.shared.recordPermission == .denied { throw .microphoneDenied }
+        if microphonePermission == .denied { throw .microphoneDenied }
     }
 
     #if os(iOS)
