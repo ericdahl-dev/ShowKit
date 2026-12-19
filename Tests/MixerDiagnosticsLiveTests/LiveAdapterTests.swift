@@ -64,20 +64,17 @@ struct LiveAdapterTests {
         #expect(MixerFamilyCode(MixerFamily.wing) == .wing)
     }
 
-    @Test("An interface's name points to its family, and never to the WING, even with the WING turned on in MixerLink")
+    @Test("An interface's name points to its family, and never to the WING, though MixerLink knows its name")
     func familyFromName() {
         let cases: [(String, MixerFamilyCode?)] = [
             ("X18/XR18", .xAir), ("MR18", .xAir), ("X-USB", .x32), ("DN32-LIVE", .x32),
             ("WING", nil), ("Scarlett 18i20 USB", nil), ("", nil),
         ]
-        let wasOffered = MixerFamily.offersWing
-        defer { MixerFamily.offersWing = wasOffered }
-        for offersWing in [false, true] {
-            MixerFamily.offersWing = offersWing
-            for (name, code) in cases {
-                #expect(MixerFamilyCode(audioInterfaceName: name) == code, "\(name), WING offered: \(offersWing)")
-            }
+        for (name, code) in cases {
+            #expect(MixerFamilyCode(audioInterfaceName: name) == code, "\(name)")
         }
+        // MixerLink would read "WING" as the WING if it were offered; Mixer Check asks only among the X Air and the X32.
+        #expect(MixerFamily(audioInterfaceName: "WING", offering: MixerFamily.offered(wing: true)) == .wing)
     }
 
     @Test("Host ticks per second come from the Mach timebase")
