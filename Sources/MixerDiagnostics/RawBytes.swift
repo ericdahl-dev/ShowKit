@@ -1,7 +1,7 @@
 import Foundation
 
 // Raw protocol bytes in Mixer Check's report (#71): every probe reply, dump entry and watch event is kept as bytes, so
-// a Mixer the apps don't support yet can be studied from the report alone. The bytes are always redacted first
+// a Mixer the apps don't support yet can be studied from the report alone, with a decoded view beside them. The bytes are always redacted first
 // (`Redactor`): an address, a MAC, the network name or a serial never reaches the report, and an address on the
 // privacy denylist (`PrivacyDenylist`) is dropped whole.
 
@@ -15,15 +15,20 @@ public struct RawBytes: Sendable, Equatable, Codable {
     public var originalLength: Int
     /// Where the bytes were masked, in offsets into the kept bytes.
     public var redactions: [Redaction]
+    /// A readable view of the kept bytes (`RawDecoders`), made from the redacted bytes, never the originals. Nil when
+    /// the capture asked for none, and always when `droppedForPrivacy`.
+    public var decoded: DecodedView?
     /// The bytes were dropped whole, because their address is on the privacy denylist.
     public var droppedForPrivacy: Bool
 
     /// Internal, so only `Redactor.capture` makes one; a report decodes them.
-    init(base64: String, length: Int, originalLength: Int, redactions: [Redaction] = [], droppedForPrivacy: Bool = false) {
+    init(base64: String, length: Int, originalLength: Int, redactions: [Redaction] = [], decoded: DecodedView? = nil,
+         droppedForPrivacy: Bool = false) {
         self.base64 = base64
         self.length = length
         self.originalLength = originalLength
         self.redactions = redactions
+        self.decoded = decoded
         self.droppedForPrivacy = droppedForPrivacy
     }
 

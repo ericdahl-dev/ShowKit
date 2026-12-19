@@ -85,17 +85,20 @@ public enum Redactor {
     }
 
     /// Redacted bytes for the report: dropped whole when the address (given, or read from the front of an OSC message,
-    /// with or without a slash) is on the privacy denylist, or when the bytes start like an OSC address (with `/`) whose
-    /// end can't be found; otherwise masked, then cut to `limit` bytes. Masking comes before the cut, so an address the
-    /// cut runs through is already masked.
+    /// Redacted bytes for the report: dropped whole when the address (given, read from the front of an OSC message with
+    /// or without a slash, or from any message in an OSC bundle) is on the privacy denylist, when an OSC bundle can't be
+    /// read to check, or when the bytes start like an OSC address (with `/`) whose end can't be found; otherwise masked,
+    /// then cut to `limit` bytes. Masking comes before the cut, so an address the cut runs through is already masked.
+    /// With `decodeAs`, the kept (masked) bytes are also decoded for the report's view.
     ///
     /// Pass whole lines or whole messages, never a partial read from a TCP stream: the patterns and the denylist see
     /// only the bytes they're given, so a Soundcraft Ui `SETS^settings.wifi.pass` read apart from its `^hunter2` line
     /// end would keep the value.
-    public static func capture(_ bytes: [UInt8], address: String? = nil, context: RedactionContext, limit: Int = .max) -> RawBytes {
+    public static func capture(_ bytes: [UInt8], address: String? = nil, context: RedactionContext, limit: Int = .max,
+                               decodeAs format: RawFormat? = nil) -> RawBytes {
         let deniedAddress = address.map { PrivacyDenylist.isDenied($0) } ?? false
         let deniedMessage = oscAddress(at: bytes).map { PrivacyDenylist.isDenied(oscAddress: $0) } ?? false
-        if deniedAddress || deniedMessage || oscAddressIsDeniedOrUnreadable(bytes) {
+        if deniedAddress || deniedMessage || oscAddressIsDeniedOrUnreadable(bytes) || bundleHoldsDeniedAddress(bytes) {
             return RawBytes(base64: "", length: 0, originalLength: bytes.count, droppedForPrivacy: true)
         }
         let (masked, redactions) = redact(bytes, context: context)
@@ -104,7 +107,18 @@ public enum Redactor {
             guard redaction.offset < kept.count else { return nil }
             return Redaction(offset: redaction.offset, length: min(redaction.length, kept.count - redaction.offset), kind: redaction.kind)
         }
-        return RawBytes(base64: Data(kept).base64EncodedString(), length: kept.count, originalLength: bytes.count, redactions: clipped)
+        return RawBytes(base64: Data(kept).base64EncodedString(), length: kept.count, originalLength: bytes.count, redactions: clipped,
+                        decoded: format.map { RawDecoders.decode(kept, as: $0) })
+    }
+
+    /// Whether the bytes are an OSC bundle that holds a message at a denied address, or a bundle too broken to check.
+    static func bundleHoldsDeniedAddress(_ bytes: [UInt8]) -> Bool {
+        guard bytes.starts(with: Array("#bundle".utf8) + [0]) else { return false }
+        do {
+            return try RawOSCDecoder.decode(bytes).contains { PrivacyDenylist.isDenied(oscAddress: $0.address) }
+        } catch {
+            return true
+        }
     }
 
     /// Bytes read from an address, for the report. The address string stays (masked like any text), even when the
