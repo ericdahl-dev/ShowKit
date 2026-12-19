@@ -29,8 +29,8 @@ extension USBSendRouting {
 /// The X Air reads each send at `/routing/usb/NN` = [source, tap] (probed on Eric's XR18, firmware 1.26, ShowRecorder
 /// #20) and writes it as two values, `/routing/usb/NN/src` and `/routing/usb/NN/pos`, as Patrick-Gilles Maillot's
 /// `XAirSetSceneParse.c` sets them. That parser is the only source for the write form: it is not yet confirmed on a
-/// real desk, and ShowRecorder's mixer simulator doesn't take it (it drops sets to `/src` and `/pos`), so against the
-/// simulator every write reads back unconfirmed. The read-back says whether they landed. The XR18 echoes each set
+/// real desk. ShowRecorder's `tools/mixer-sim` accepts those sets since ericdahl-dev/ShowRecorder#1426, so a write
+/// reads back confirmed against the sim. The read-back says whether they landed. The XR18 echoes each set
 /// to its sender with no arguments, at the address set, so an echo never answers a read of `/routing/usb/NN`.
 extension XAirDriver: USBRoutingControl {
     public func usbRouting() async throws(MixerLinkProblem) -> USBSendRouting {

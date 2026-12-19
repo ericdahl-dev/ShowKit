@@ -59,6 +59,17 @@ jobs:
             swift test -c ${{ matrix.configuration }}
           fi
 
+      # Nothing else compiles `#if os(iOS)` code (CoreAudioIO's SessionAudioDevice, MonitorOutput and the iOS side of
+      # EngineOutputDevice): swift test runs on macOS and Linux only. The package scheme holds every library product, so
+      # this compiles every target for iOS. Release, as the apps ship. A step of this leg, not a job of its own, so it
+      # rides the required "Package tests (release)" check (#71, step 3.1).
+      - name: Build for iOS (the #if os(iOS) code)
+        if: matrix.configuration == 'release'
+        run: |
+          xcodebuild -list
+          xcodebuild build -scheme ShowKit-Package -destination 'generic/platform=iOS Simulator' \
+            -configuration Release CODE_SIGNING_ALLOWED=NO
+
       # Report only: an upload problem never fails CI, and codecov.yml keeps the statuses informational.
       - name: Upload coverage to Codecov
         if: matrix.configuration == 'debug' && hashFiles('coverage.lcov') != ''
