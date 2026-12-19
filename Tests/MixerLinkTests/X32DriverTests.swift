@@ -137,12 +137,16 @@ struct X32DriverTests {
         state.cardBlocks = nil
         state.channels[0] = .init(name: "Kick", color: 1, inputSource: 1)
         let mixer = try await FakeXAirMixer(state)
-        let driver = X32Driver(endpoint: MixerEndpoint(host: "127.0.0.1", port: mixer.port), timeout: .milliseconds(500))
+        // Long enough for a busy runner's answers; the unanswered routing costs it once (#25).
+        let driver = X32Driver(endpoint: MixerEndpoint(host: "127.0.0.1", port: mixer.port), timeout: Loopback.mixedTimeout)
 
         let sources = try await driver.sources(usbChannelCount: 32)
 
         #expect(sources.count == 32)
         #expect(sources.allSatisfy { !$0.hasMixerName })
+        // An answered query on the same connection: once it's back, the fake has logged every routing query before it.
+        _ = try await driver.identify()
+        #expect(mixer.queries.filter { $0.hasPrefix("/config/routing/") } == ["/config/routing/CARD/1-8"], "it stops at the first unanswered query")
     }
 
     @Test("On a re-patched desk a rename reaches the USB Channel the channel is on, not the one with its number")

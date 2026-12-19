@@ -352,23 +352,17 @@ struct X32GainTests {
         var state = FakeXAirMixer.State.x32()
         state.stopsAnsweringAfterWrites = 9   // a few ramp steps into a +12 dB move
         let mixer = try await FakeXAirMixer(state)
-        let driver = X32Driver(endpoint: MixerEndpoint(host: "127.0.0.1", port: mixer.port))   // waits out a Mixer that stops answering: keeps the short default
+        let driver = X32Driver(endpoint: MixerEndpoint(host: "127.0.0.1", port: mixer.port), timeout: Loopback.replyTimeout)
         let before = try await driver.mixHoldState(ofChannel: 1)
         let gainBefore = try await driver.gainDb(ofHeadamp: 0)
 
-        var interrupted: GainStep?
-        do {
-            _ = try await driver.applyMixHold(channel: 1, gainChangeDb: 12)
-        } catch {
-            if case .gainMoveInterrupted(let step) = error { interrupted = step }
-        }
+        let step = try await Self.interruptedMove(on: mixer, gainChangeDb: 12)
 
-        let step = try #require(interrupted)
+        try Self.expectReportsWhatLanded(step, on: mixer, gainBefore: gainBefore)
         #expect(step.fromGainDb == gainBefore)
         #expect(step.toGainDb > gainBefore && step.toGainDb < gainBefore + 12, "partway: what was written, not the plan")
         let fader = try #require(step.changes.first { $0.setting == MixHold.Setting(channel: 1, parameter: .mainFader) })
         #expect(step.held[fader.setting] == fader.toDb)
-        mixer.update { $0.answers = true; $0.stopsAnsweringAfterWrites = nil }
         try await driver.undo(step)
         #expect(try await driver.mixHoldState(ofChannel: 1) == before)
         #expect(try await driver.gainDb(ofHeadamp: 0) == gainBefore)
@@ -377,26 +371,62 @@ struct X32GainTests {
     @Test("A raise the mixer stops answering before the gain was written reports no gain move, and Undo puts the compensations back (#481)")
     func interruptedBeforeTheGain() async throws {
         var state = FakeXAirMixer.State.x32()
-        state.stopsAnsweringAfterWrites = 1   // only the first compensation of the first ramp step lands
+        state.stopsAnsweringAfterWrites = 1   // the first ramp step's compensations land; its gain never does
         let mixer = try await FakeXAirMixer(state)
-        let driver = X32Driver(endpoint: MixerEndpoint(host: "127.0.0.1", port: mixer.port))   // waits out a Mixer that stops answering: keeps the short default
+        let driver = X32Driver(endpoint: MixerEndpoint(host: "127.0.0.1", port: mixer.port), timeout: Loopback.replyTimeout)
         let before = try await driver.mixHoldState(ofChannel: 1)
         let gainBefore = try await driver.gainDb(ofHeadamp: 0)
 
-        var interrupted: GainStep?
-        do {
-            _ = try await driver.applyMixHold(channel: 1, gainChangeDb: 6)
-        } catch {
-            if case .gainMoveInterrupted(let step) = error { interrupted = step }
-        }
+        let step = try await Self.interruptedMove(on: mixer, gainChangeDb: 6)
 
-        let step = try #require(interrupted)
+        #expect(!mixer.writes.contains { $0.address == "/headamp/000/gain" }, "no gain write landed")
+        try Self.expectReportsWhatLanded(step, on: mixer, gainBefore: gainBefore)
         #expect(step.toGainDb == gainBefore)
         #expect(!step.changes.isEmpty)
-        mixer.update { $0.answers = true; $0.stopsAnsweringAfterWrites = nil }
         try await driver.undo(step)
         #expect(try await driver.mixHoldState(ofChannel: 1) == before)
         #expect(try await driver.gainDb(ofHeadamp: 0) == gainBefore)
+    }
+
+    /// Runs a Mix Hold on channel 1 that the fake stops answering partway, and returns the step it reports (#25).
+    ///
+    /// The move needs the one timeout that must run out, so it gets its own driver with `Loopback.mixedTimeout`: long
+    /// enough for a busy runner's answers before the silence, and the silence costs it once. Everything around the move
+    /// reads with the generous `Loopback.replyTimeout`. The fake answers again when this returns.
+    static func interruptedMove(on mixer: FakeXAirMixer, gainChangeDb: Double) async throws -> GainStep {
+        let mover = X32Driver(endpoint: MixerEndpoint(host: "127.0.0.1", port: mixer.port), timeout: Loopback.mixedTimeout)
+        var interrupted: GainStep?
+        do {
+            _ = try await mover.applyMixHold(channel: 1, gainChangeDb: gainChangeDb)
+        } catch {
+            if case .gainMoveInterrupted(let step) = error { interrupted = step }
+        }
+        mixer.update { $0.answers = true; $0.stopsAnsweringAfterWrites = nil }
+        // Answered on the move's own connection: once it's back, the fake has taken every write sent before it.
+        _ = try await mover.identify()
+        return try #require(interrupted)
+    }
+
+    /// The step reports exactly what landed on the fake: the last value written to each address, the gain included.
+    static func expectReportsWhatLanded(_ step: GainStep, on mixer: FakeXAirMixer, gainBefore: Double) throws {
+        var landed: [String: Float] = [:]
+        for write in mixer.writes {
+            guard case .float(let value) = write.value else { continue }
+            landed[write.address] = value
+        }
+        let gainAddress = X32Driver.gainAddress(step.headamp)
+        #expect(step.toGainDb == landed[gainAddress].map { X32Driver.gainScale(step.headamp).db(ofOSC: $0) } ?? gainBefore)
+        var reported: [String: MixHold.Change] = [:]
+        for change in step.changes {
+            let address = X32Driver.address(of: change.setting)
+            #expect(reported[address] == nil, "\(address) reported once")
+            reported[address] = change
+        }
+        #expect(Set(reported.keys) == Set(landed.keys).subtracting([gainAddress]), "every setting written is reported, and only those")
+        for (address, change) in reported {
+            let value = try #require(landed[address])
+            #expect(change.toDb == X32Driver.scale(of: change.setting.parameter).db(ofOSC: value), "\(address)")
+        }
     }
 
     @Test("An X32 preamp-linked pair: Mix Hold asked on channel 4 compensates channel 3's strip too (#393)")

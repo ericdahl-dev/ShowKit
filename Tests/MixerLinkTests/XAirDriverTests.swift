@@ -163,11 +163,16 @@ struct XAirDriverTests {
         var state = FakeXAirMixer.State()
         state.channels[0] = .init(name: "Kick", color: 1)
         let mixer = try await FakeXAirMixer(state)   // usbRouting nil: no answer
-        let driver = XAirDriver(endpoint: MixerEndpoint(host: "127.0.0.1", port: mixer.port), timeout: .milliseconds(500))
+        // One timeout for the whole read, unanswered routing and answered names alike: long enough for a busy runner's
+        // answers, and the silence costs it once (#25). What the test checks is counted on the fake, not timed.
+        let driver = XAirDriver(endpoint: MixerEndpoint(host: "127.0.0.1", port: mixer.port), timeout: Loopback.mixedTimeout)
 
         let sources = try await driver.sources(usbChannelCount: 18)
 
         #expect(sources[safe: 0]?.name == "Kick")
+        #expect(sources[safe: 0]?.routedFrom == "ch:1" && sources[safe: 16]?.routedFrom == "aux", "the XR18's default routing")
+        // The names were asked after the routing on the same connection, so the fake has logged every routing query.
+        #expect(mixer.queries.filter { $0.hasPrefix("/routing/usb/") } == ["/routing/usb/01"], "it stops at the first unanswered query")
     }
 
     @Test("On a re-patched XR18 a rename reaches the USB Channel the channel is on; a re-patch renames what moved")

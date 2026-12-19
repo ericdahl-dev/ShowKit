@@ -131,9 +131,11 @@ struct WingWithoutOSCTests {
         #expect(link.identity == MixerIdentity(networkName: "FOH-WING", model: "ngc-full", firmware: "3.1.1"))
         #expect(link.sources.map(\.name) == (1...48).map { Source.fallback(usbChannel: $0).name })
         #expect(link.sources.allSatisfy { !$0.hasMixerName })
-        try await Task.sleep(for: .milliseconds(500))   // a few renewals: the knock still answers
-        #expect(link.identity != nil, "still up")
-        #expect(link.sources.count == 48)
+        // A few renewals, each knock answered: counted on the fake rather than timed, since a knock that misses the
+        // short timeout on a busy runner takes the Link down until it tries again (#25).
+        let knocks = wing.queries.filter { $0 == "WING?" }.count
+        #expect(await eventually(30) { wing.queries.filter { $0 == "WING?" }.count >= knocks + 3 }, "renewals keep knocking")
+        #expect(await eventually(30) { link.identity != nil && link.sources.count == 48 }, "still up")
     }
 }
 #endif

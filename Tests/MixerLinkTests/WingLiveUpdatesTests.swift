@@ -186,14 +186,18 @@ struct WingLiveUpdatesTests {
     @Test("A WING that stops answering OSC sends no changes and keeps the Link's names")
     func oscGoesQuiet() async throws {
         let wing = try await FakeWing(Self.twoChannelWing())
+        // The renewal's knock is answered and only the re-read meets silence, all with one timeout: long enough for a
+        // busy runner's answers (#25).
         let driver = WingDriver(endpoint: MixerEndpoint(host: "127.0.0.1", port: wing.port), oscPort: wing.oscPort,
-                                timeout: .milliseconds(300), rereadEvery: .zero)
+                                timeout: Loopback.mixedTimeout, rereadEvery: .zero)
         _ = try await driver.sources(usbChannelCount: 2)
         let changes = Self.collect(driver)
         wing.update { $0.answersOSC = false }
+        let asked = wing.queries.count
 
         try await driver.renewLiveUpdates()
-        try await Task.sleep(for: .seconds(1))
+        #expect(await eventually(10) { wing.queries.dropFirst(asked).contains { $0 != "WING?" } }, "the re-read asked")
+        try await Task.sleep(for: Loopback.mixedTimeout + .seconds(1))   // and its timeout has run out
 
         #expect(changes.all.isEmpty, "a failed re-read is not a rename to USB 01")
         changes.task?.cancel()
