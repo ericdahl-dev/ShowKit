@@ -1,4 +1,3 @@
-import BroadcastWave
 import TakeFile
 import Foundation
 
@@ -25,8 +24,7 @@ public struct TakeTransport: Equatable, Sendable {
 
     /// A transport for `take`, as long as its longest Stem file. A Stem that can't be read counts as empty.
     public static func open(_ take: TakeContents) -> TakeTransport {
-        let frames = take.stems.compactMap { try? StemFile.inspect($0.file).frameCount }.max() ?? 0
-        return TakeTransport(take: take, lengthFrames: Int(clamping: frames))
+        TakeTransport(take: take, lengthFrames: take.lengthFrames())
     }
 
     public var sampleRate: Int { max(take.sampleRate, 1) }
