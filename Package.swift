@@ -19,6 +19,7 @@ let package = Package(
         .library(name: "Shows", targets: ["Shows"]),
         .library(name: "Appearance", targets: ["Appearance"]),
         .library(name: "Meters", targets: ["Meters"]),
+        .library(name: "MixerDiagnostics", targets: ["MixerDiagnostics"]),
     ],
     targets: [
         // The audio I/O boundary and a fake device. No platform audio frameworks.
@@ -46,6 +47,9 @@ let package = Package(
         .target(name: "Appearance"),
         // The level meters: each channel's peak and VU reading, the lane layout, and the meter grid view (SwiftUI).
         .target(name: "Meters", dependencies: ["Appearance", "MixerLink"]),
+        // Mixer Check's diagnostics (#71): every check's logic, its results and in-memory fakes. Pure, so it builds and
+        // tests on Linux; the Apple adapters come in their own module.
+        .target(name: "MixerDiagnostics", dependencies: ["AudioIO"]),
         .testTarget(name: "AudioIOTests", dependencies: ["AudioIO"]),
         .testTarget(name: "BroadcastWaveTests", dependencies: ["BroadcastWave"]),
         .testTarget(name: "OSCTests", dependencies: ["OSC"]),
@@ -57,5 +61,6 @@ let package = Package(
         .testTarget(name: "ShowsTests", dependencies: ["Shows", "TakeFile", "BroadcastWave", "Destinations"]),
         .testTarget(name: "AppearanceTests", dependencies: ["Appearance"]),
         .testTarget(name: "MetersTests", dependencies: ["Meters"]),
+        .testTarget(name: "MixerDiagnosticsTests", dependencies: ["MixerDiagnostics", "AudioIO"]),
     ]
 )
