@@ -100,17 +100,49 @@ struct SignalCaptureTests {
         #expect(summary.dropouts == 0 && summary.droppedFrames == 0)
     }
 
-    @Test("Missing blocks are dropouts, with the frames they held", arguments: rates)
+    @Test("Missing blocks longer than 50 ms are dropouts, with the frames they held", arguments: rates)
     func dropouts(rate: Double) throws {
         let device = FakeAudioDevice(inputChannelCount: 1, sampleRate: rate)
         let capture = try Self.capture(device, rate: rate, channels: 1)
-        // One block missing at 10, three in a row from 20.
-        Self.deliver(to: device, rate: rate, blocks: 40, channels: 1, skipping: [10, 20, 21, 22]) { _, _ in 0.1 }
+        // 20 blocks missing from 10 and 25 from 50: 5,120 and 6,400 frames, over 50 ms even at 96 kHz (4,800 frames).
+        let skipping = Set(10..<30).union(50..<75)
+        Self.deliver(to: device, rate: rate, blocks: 100, channels: 1, skipping: skipping) { _, _ in 0.1 }
         device.stop()
         let summary = capture.summary()
         #expect(summary.dropouts == 2)
-        #expect(summary.droppedFrames == 4 * 256)
-        #expect(summary.blocks == 36 && summary.frames == 36 * 256)
+        #expect(summary.droppedFrames == 45 * 256)
+        #expect(summary.blocks == 55 && summary.frames == 55 * 256)
+    }
+
+    /// ShowRecorder's Capture counts a gap as a dropout only when it is over 50 ms: these many frames at each rate.
+    static let fiftyMilliseconds = zip(rates, [2_205, 2_400, 4_410, 4_800])
+
+    /// Delivers ten blocks of 256 frames, then ten more after a gap of `gap` frames, and returns the summary.
+    static func summary(afterGap gap: Int, rate: Double) throws -> CaptureSummary {
+        let device = FakeAudioDevice(inputChannelCount: 1, sampleRate: rate)
+        let capture = try Self.capture(device, rate: rate, channels: 1)
+        for block in 0..<20 {
+            let first = block * 256 + (block >= 10 ? gap : 0)
+            device.deliver([Array(repeating: 0.1, count: 256)], hostTime: hostTime(frame: first, rate: rate))
+        }
+        device.stop()
+        return capture.summary()
+    }
+
+    @Test("A gap of 50 ms or just under isn't a dropout, as in ShowRecorder's Capture", arguments: fiftyMilliseconds)
+    func gapUnderThreshold(rate: Double, fiftyMilliseconds: Int) throws {
+        for gap in [fiftyMilliseconds - 1, fiftyMilliseconds] {
+            let summary = try Self.summary(afterGap: gap, rate: rate)
+            #expect(summary.dropouts == 0 && summary.droppedFrames == 0, "gap of \(gap) frames")
+            #expect(summary.blocks == 20)
+        }
+    }
+
+    @Test("A gap just over 50 ms is a dropout, with its frames", arguments: fiftyMilliseconds)
+    func gapOverThreshold(rate: Double, fiftyMilliseconds: Int) throws {
+        let summary = try Self.summary(afterGap: fiftyMilliseconds + 1, rate: rate)
+        #expect(summary.dropouts == 1)
+        #expect(summary.droppedFrames == fiftyMilliseconds + 1)
     }
 
     @Test("A little jitter in the host times isn't a dropout")
