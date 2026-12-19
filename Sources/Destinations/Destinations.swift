@@ -272,8 +272,23 @@ public struct DriveFolderStore: Sendable {
     /// Free space on the volume holding `url` (for example the Device's Documents folder): the smaller of its two
     /// figures (`usableBytes(important:plain:)`).
     public static func availableBytes(at url: URL) -> Int64 {
+        availableBytes(at: url, figures: volumeFigures(at:))
+    }
+
+    /// `availableBytes(at:)` with the figures read by `figures`, so a test can hand it two figures that differ (#66):
+    /// a volume's real figures can't be chosen.
+    static func availableBytes(at url: URL, figures: (URL) -> VolumeFigures) -> Int64 {
+        let figures = figures(url)
+        return usableBytes(important: figures.important, plain: figures.plain)
+    }
+
+    /// A volume's two free-space figures, as `URLResourceValues` gives them: nil for one it doesn't report.
+    typealias VolumeFigures = (important: Int64?, plain: Int?)
+
+    /// The two free-space figures of the volume holding `url`.
+    static func volumeFigures(at url: URL) -> VolumeFigures {
         let values = try? url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey])
-        return usableBytes(important: values?.volumeAvailableCapacityForImportantUsage, plain: values?.volumeAvailableCapacity)
+        return (values?.volumeAvailableCapacityForImportantUsage, values?.volumeAvailableCapacity)
     }
 
     /// Free space where `folder` is, or will be once it's made: until then, read at its nearest existing parent.
