@@ -71,10 +71,10 @@ public final class SessionRouteProbe: AudioRouteProbe {
     }
 
     /// Puts back the preferred rate from before the first trial (or `sampleRate`, when the session had none) and
-    /// reactivates the session.
+    /// reactivates the session. Changes nothing when no trial ran, such as after a cancel before the first one.
     @concurrent public func restore(sampleRate: Double) async {
+        guard let original = originalPreferredRate.withLock({ $0 }) else { return }
         let session = AVAudioSession.sharedInstance()
-        let original = originalPreferredRate.withLock { $0 } ?? 0
         try? session.setPreferredSampleRate(original > 0 ? original : sampleRate)
         try? session.setActive(true)
     }
