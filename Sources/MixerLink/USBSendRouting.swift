@@ -116,7 +116,7 @@ public enum USBRouteSource: Equatable, Hashable, Sendable, Codable {
     case userOut(Int)
     /// X32: user in 1-32, when the user in itself wasn't read.
     case userIn(Int)
-    /// Nothing: an X32 user out set to OFF.
+    /// Nothing: an X32 user out or user in set to OFF.
     case off
     /// X32: a card bank with no confirmed slot list (24 AUX1-6/Mon, 25 AuxIN1-6/TB, or a number past 35), and the
     /// slot (1-8) in it.
