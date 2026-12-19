@@ -145,6 +145,11 @@ public final class DetectingMixerDriver: MixerDriver {
         chosen.withLock { $0?.driver }?.sourceChanges() ?? AsyncStream { $0.finish() }
     }
 
+    /// The found Mixer's driver; nil until one has been found.
+    var foundDriverIfAny: (any MixerDriver)? {
+        chosen.withLock { $0?.driver }
+    }
+
     private func driver() throws(MixerLinkProblem) -> any MixerDriver {
         guard let driver = chosen.withLock({ $0?.driver }) else { throw .noReply(host: host) }
         return driver
