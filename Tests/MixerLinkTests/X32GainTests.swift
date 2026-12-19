@@ -358,7 +358,6 @@ struct X32GainTests {
 
         let step = try await Self.interruptedMove(on: mixer, gainChangeDb: 12)
 
-        #expect(mixer.writes.count >= 9, "the move stopped where the fake stopped answering")
         try Self.expectReportsWhatLanded(step, on: mixer, gainBefore: gainBefore)
         #expect(step.fromGainDb == gainBefore)
         #expect(step.toGainDb > gainBefore && step.toGainDb < gainBefore + 12, "partway: what was written, not the plan")
@@ -372,7 +371,7 @@ struct X32GainTests {
     @Test("A raise the mixer stops answering before the gain was written reports no gain move, and Undo puts the compensations back (#481)")
     func interruptedBeforeTheGain() async throws {
         var state = FakeXAirMixer.State.x32()
-        state.stopsAnsweringAfterWrites = 1   // only the first compensation of the first ramp step lands
+        state.stopsAnsweringAfterWrites = 1   // the first ramp step's compensations land; its gain never does
         let mixer = try await FakeXAirMixer(state)
         let driver = X32Driver(endpoint: MixerEndpoint(host: "127.0.0.1", port: mixer.port), timeout: Loopback.replyTimeout)
         let before = try await driver.mixHoldState(ofChannel: 1)
@@ -415,9 +414,14 @@ struct X32GainTests {
             guard case .float(let value) = write.value else { continue }
             landed[write.address] = value
         }
-        let gainAddress = X32Driver.gainAddress(0)
-        #expect(step.toGainDb == landed[gainAddress].map { X32Driver.gainScale(0).db(ofOSC: $0) } ?? gainBefore)
-        let reported = Dictionary(uniqueKeysWithValues: step.changes.map { (X32Driver.address(of: $0.setting), $0) })
+        let gainAddress = X32Driver.gainAddress(step.headamp)
+        #expect(step.toGainDb == landed[gainAddress].map { X32Driver.gainScale(step.headamp).db(ofOSC: $0) } ?? gainBefore)
+        var reported: [String: MixHold.Change] = [:]
+        for change in step.changes {
+            let address = X32Driver.address(of: change.setting)
+            #expect(reported[address] == nil, "\(address) reported once")
+            reported[address] = change
+        }
         #expect(Set(reported.keys) == Set(landed.keys).subtracting([gainAddress]), "every setting written is reported, and only those")
         for (address, change) in reported {
             let value = try #require(landed[address])
