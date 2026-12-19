@@ -1,0 +1,266 @@
+import Foundation
+import OSC
+import Testing
+
+@testable import MixerDiagnostics
+
+/// The redactor (#71): the core privacy guarantee of Mixer Check's raw data. Every match is masked at the same length,
+/// never re-encoded, so OSC padding, blob sizes and length prefixes stay valid.
+@Suite("Redactor")
+struct RedactorTests {
+    static func redacted(_ text: String, _ context: RedactionContext = .none) -> String {
+        String(decoding: Redactor.redact(Array(text.utf8), context: context).bytes, as: UTF8.self)
+    }
+
+    static func kinds(_ text: String, _ context: RedactionContext = .none) -> [RedactionKind] {
+        Redactor.redact(Array(text.utf8), context: context).redactions.map(\.kind)
+    }
+
+    // MARK: IPv4 in text
+
+    @Test("An IPv4 address is masked at the start, in the middle and at the end of a string")
+    func ipv4Positions() {
+        #expect(Self.redacted("192.168.1.146 is the mixer") == "xxx.xxx.x.xxx is the mixer")
+        #expect(Self.redacted("mixer at 192.168.1.146 answered") == "mixer at xxx.xxx.x.xxx answered")
+        #expect(Self.redacted("the mixer is 192.168.1.146") == "the mixer is xxx.xxx.x.xxx")
+        #expect(Self.redacted("192.168.1.146") == "xxx.xxx.x.xxx")
+    }
+
+    @Test("A redaction records where the match is, how long it is and what it was")
+    func ipv4Redaction() {
+        let result = Redactor.redact(Array("at 10.0.0.5,".utf8), context: .none)
+        #expect(result.redactions == [Redaction(offset: 3, length: 8, kind: .ipv4Text)])
+        #expect(result.bytes.count == 12)
+    }
+
+    @Test("Letters may touch an IPv4 address; digits may not")
+    func ipv4Neighbors() {
+        #expect(Self.redacted("ip192.168.1.5x") == "ipxxx.xxx.x.xx")
+        #expect(Self.redacted("1192.168.1.5") == "1192.168.1.5")
+        #expect(Self.redacted(",192.168.1.5\0") == ",xxx.xxx.x.x\0")
+    }
+
+    @Test("An IPv4 address that ends a sentence is still masked, but a fifth dotted number is not an address")
+    func ipv4TrailingDot() {
+        #expect(Self.redacted("connected to 192.168.1.146.") == "connected to xxx.xxx.x.xxx.")
+        #expect(Self.redacted("connected to 192.168.1.146. Done") == "connected to xxx.xxx.x.xxx. Done")
+        #expect(Self.redacted("1.2.3.4.5") == "1.2.3.4.5")
+    }
+
+    @Test("Zero, the netmask and a four-part firmware version are masked (the last is a documented false positive)")
+    func ipv4Masked() {
+        #expect(Self.redacted("0.0.0.0") == "x.x.x.x")
+        #expect(Self.redacted("255.255.255.0") == "xxx.xxx.xxx.x")
+        #expect(Self.redacted("fw 2.1.0.12") == "fw x.x.x.xx")
+    }
+
+    @Test("Versions, times, channel labels, out-of-range groups and short numbers are left alone")
+    func notMatched() {
+        for text in ["1.07.2-40-g1b1b292b", "12:34:56", "ch:1", "LCL:3", "256.1.1.1", "4.06", "1.2.3", "1.2.3.1000"] {
+            #expect(Self.redacted(text) == text, "\(text)")
+            #expect(Self.kinds(text).isEmpty, "\(text)")
+        }
+    }
+
+    // MARK: IPv6 and MAC in text
+
+    @Test("IPv6 addresses are masked in their compressed, zoned, bracketed and IPv4-tailed forms")
+    func ipv6Forms() {
+        #expect(Self.redacted("2001:db8::8a2e:370:7334") == "xxxx:xxx::xxxx:xxx:xxxx")
+        #expect(Self.redacted("fe80::1%en0") == "xxxx::x%en0")
+        #expect(Self.redacted("[fe80::1]:80") == "[xxxx::x]:80")
+        #expect(Self.redacted("::ffff:192.168.1.5") == "::xxxx:xxx.xxx.x.x")
+        #expect(Self.redacted("2001:0db8:85a3:0000:0000:8a2e:0370:7334") == "xxxx:xxxx:xxxx:xxxx:xxxx:xxxx:xxxx:xxxx")
+        #expect(Self.redacted("addr:fe80::1 up") == "addr:xxxx::x up")
+        #expect(Self.kinds("fe80::1%en0") == [.ipv6Text])
+    }
+
+    @Test("An IPv6 address with its IPv4 tail is one redaction, masked once")
+    func ipv6WithTail() {
+        let result = Redactor.redact(Array("::ffff:192.168.1.5".utf8), context: .none)
+        #expect(result.redactions == [Redaction(offset: 0, length: 18, kind: .ipv6Text)])
+    }
+
+    @Test("Six colons without a double colon, or a group of five hex digits, are not IPv6")
+    func ipv6NotMatched() {
+        for text in ["1:2:3:4:5:6:7", "12345::1", "a:::b", "::"] {
+            #expect(Self.kinds(text).allSatisfy { $0 != .ipv6Text }, "\(text)")
+        }
+    }
+
+    @Test("MAC addresses are masked with colons or dashes")
+    func macs() {
+        #expect(Self.redacted("mac 00:1A:2b:3C:4d:5E!") == "mac xx:xx:xx:xx:xx:xx!")
+        #expect(Self.redacted("00-1a-2b-3c-4d-5e") == "xx-xx-xx-xx-xx-xx")
+        #expect(Self.kinds("00-1a-2b-3c-4d-5e") == [.macText])
+        #expect(Self.redacted("00:1a:2b:3c:4d") == "00:1a:2b:3c:4d")
+        #expect(Self.redacted("00:1a-2b:3c:4d:5e") == "00:1a-2b:3c:4d:5e")
+    }
+
+    @Test("Redacting twice changes nothing more")
+    func idempotent() {
+        let once = Self.redacted("WING,192.168.1.71 fe80::1 00:1a:2b:3c:4d:5e")
+        #expect(Self.redacted(once) == once)
+    }
+
+    // MARK: Replies
+
+    @Test("A WING identity reply keeps its shape; its address, name and serial are masked")
+    func wingReply() {
+        let reply = "WING,192.168.1.71,PGM,ngc-full,S1234ABC5678,3.0.5"
+        let masked = Self.redacted(reply)
+        #expect(masked == "WING,xxx.xxx.x.xx,xxx,ngc-full,xxxxxxxxxxxx,3.0.5")
+        #expect(masked.utf8.count == reply.utf8.count)
+        #expect(Set(Self.kinds(reply)) == [.ipv4Text, .networkName, .serial])
+    }
+
+    @Test("A WING reply's serial is masked even when the reply ends without a firmware field or with a NUL")
+    func wingReplyShort() {
+        #expect(Self.redacted("WING,10.0.0.2,FOH,wing-rack,ABC123\0\0") == "WING,xx.x.x.x,xxx,wing-rack,xxxxxx\0\0")
+    }
+
+    @Test("An OSC string reply keeps its length a multiple of 4 and still decodes after masking")
+    func oscFraming() throws {
+        let message = OSCMessage("/xinfo", ["192.168.1.146", "XR18-2B-3C-4D", "XR18", "1.22"])
+        let bytes = message.encoded()
+        #expect(bytes.count % 4 == 0)
+        let context = RedactionContext(networkNames: ["XR18-2B-3C-4D"])
+        let result = Redactor.redact(bytes, context: context)
+        #expect(result.bytes.count == bytes.count)
+        let decoded = try OSCMessage(decoding: result.bytes)
+        #expect(decoded == OSCMessage("/xinfo", ["xxx.xxx.x.xxx", "xxxxxxxxxxxxx", "XR18", "1.22"]))
+    }
+
+    @Test("The network name is masked by value in a /status reply, in any case")
+    func networkName() throws {
+        let bytes = OSCMessage("/status", ["active", "192.168.1.62", "Studio Mixer"]).encoded()
+        let result = Redactor.redact(bytes, context: RedactionContext(networkNames: ["studio mixer"]))
+        #expect(try OSCMessage(decoding: result.bytes) == OSCMessage("/status", ["active", "xxx.xxx.x.xx", "xxxxxxxxxxxx"]))
+        #expect(result.redactions.contains { $0.kind == .networkName && $0.length == 12 })
+    }
+
+    @Test("An empty or one-byte network name masks nothing")
+    func shortNetworkName() {
+        #expect(Self.redacted("abc", RedactionContext(networkNames: ["", "a"])) == "abc")
+    }
+
+    @Test("A multi-byte network name is masked byte for byte, so the length stays")
+    func unicodeName() {
+        let text = "name: Bühne 1"
+        let masked = Redactor.redact(Array(text.utf8), context: RedactionContext(networkNames: ["Bühne 1"])).bytes
+        #expect(masked.count == text.utf8.count)
+        #expect(String(decoding: masked, as: UTF8.self) == "name: " + String(repeating: "x", count: "Bühne 1".utf8.count))
+    }
+
+    // MARK: Binary
+
+    @Test("A known address is masked with zero bytes in big- and little-endian order, and as IPv6")
+    func binary() {
+        let mixer: [UInt8] = [192, 168, 1, 146]
+        let v6: [UInt8] = [0xfe, 0x80, 0, 0, 0, 0, 0, 0, 0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc, 0xde, 0xf0]
+        var buffer: [UInt8] = [7, 7]
+        buffer += mixer
+        buffer.append(9)
+        buffer += Array(mixer.reversed())
+        buffer.append(9)
+        buffer += v6
+        buffer.append(5)
+        let context = RedactionContext(knownAddresses: [mixer, v6])
+        let result = Redactor.redact(buffer, context: context)
+        var expected: [UInt8] = [7, 7, 0, 0, 0, 0, 9, 0, 0, 0, 0, 9]
+        expected += [UInt8](repeating: 0, count: 16)
+        expected.append(5)
+        #expect(result.bytes == expected)
+        #expect(result.redactions == [
+            Redaction(offset: 2, length: 4, kind: .knownAddressBinary),
+            Redaction(offset: 7, length: 4, kind: .knownAddressBinary),
+            Redaction(offset: 12, length: 16, kind: .knownAddressBinary),
+        ])
+    }
+
+    @Test("The network's addresses come from the device, the mixer and the netmask: with the broadcast and the gateway")
+    func networkAddresses() {
+        let addresses = RedactionContext.networkAddresses(
+            device: [192, 168, 1, 23], mixer: [192, 168, 1, 146], netmask: [255, 255, 255, 0])
+        #expect(addresses == [
+            [192, 168, 1, 23], [192, 168, 1, 146], [255, 255, 255, 0], [192, 168, 1, 255], [192, 168, 1, 1],
+        ])
+        // No netmask: a /24 is assumed for the broadcast and the gateway, and nothing is listed twice.
+        #expect(RedactionContext.networkAddresses(device: [10, 0, 0, 1], mixer: nil, netmask: nil) == [
+            [10, 0, 0, 1], [10, 0, 0, 255],
+        ])
+    }
+
+    @Test("An all-zero or malformed known address masks nothing")
+    func zeroAddress() {
+        let buffer: [UInt8] = [0, 0, 0, 0, 1, 2, 3]
+        let result = Redactor.redact(buffer, context: RedactionContext(knownAddresses: [[0, 0, 0, 0], [1, 2, 3]]))
+        #expect(result.bytes == buffer)
+        #expect(result.redactions.isEmpty)
+    }
+
+    // MARK: Soundcraft Ui lines
+
+    @Test("A Soundcraft Ui line whose key is on the denylist has its value masked at the same length")
+    func uiLines() {
+        let text = "3:::SETD^i.0.mix^0.5\n3:::SETS^settings.wifi.ssid^HomeNet\nSETS^settings.ip^10.1.1.4\nSETD^i.0.keysrc^1"
+        #expect(Self.redacted(text) ==
+            "3:::SETD^i.0.mix^0.5\n3:::SETS^settings.wifi.ssid^xxxxxxx\nSETS^settings.ip^xxxxxxxx\nSETD^i.0.keysrc^1")
+        #expect(Self.kinds(text).contains(.deniedValue))
+    }
+
+    // MARK: Capture
+
+    @Test("Capturing bytes redacts them, then keeps them as base64 with their length")
+    func capture() throws {
+        let raw = Redactor.capture(Array("ip 10.0.0.2".utf8), context: .none)
+        #expect(raw.length == 11 && raw.originalLength == 11)
+        #expect(!raw.droppedForPrivacy)
+        #expect(raw.isTruncated == false)
+        #expect(raw.bytes == Array("ip xx.x.x.x".utf8))
+        #expect(raw.redactions == [Redaction(offset: 3, length: 8, kind: .ipv4Text)])
+        let json = String(decoding: try JSONEncoder().encode(raw), as: UTF8.self)
+        #expect(!json.contains("10.0.0.2"))
+        #expect(try JSONDecoder().decode(RawBytes.self, from: JSONEncoder().encode(raw)) == raw)
+    }
+
+    @Test("A capture over the limit is masked first, then cut, so an address across the cut never shows")
+    func truncation() {
+        let raw = Redactor.capture(Array("abc 192.168.1.146 def".utf8), context: .none, limit: 10)
+        #expect(raw.length == 10 && raw.originalLength == 21 && raw.isTruncated)
+        #expect(raw.bytes == Array("abc xxx.xx".utf8))
+        #expect(raw.redactions == [Redaction(offset: 4, length: 6, kind: .ipv4Text)])
+    }
+
+    @Test("An OSC reply at a denied address is dropped whole: no bytes, but its lengths and the flag")
+    func capturedDeniedOSC() {
+        let bytes = OSCMessage("/-prefs/ip/addr/0", [.int(192)]).encoded()
+        let raw = Redactor.capture(bytes, context: .none)
+        #expect(raw.droppedForPrivacy)
+        #expect(raw.base64.isEmpty && raw.length == 0 && raw.originalLength == bytes.count)
+        #expect(raw.redactions.isEmpty)
+    }
+
+    @Test("A denied entry keeps its address string, with droppedForPrivacy set and an empty base64")
+    func deniedEntry() throws {
+        let entry = Redactor.entry(address: "/-prefs/name", bytes: Array("secret".utf8), context: .none)
+        #expect(entry.address == "/-prefs/name")
+        #expect(entry.bytes.droppedForPrivacy && entry.bytes.base64.isEmpty)
+        let json = String(decoding: try JSONEncoder().encode(entry), as: UTF8.self)
+        #expect(json.contains("-prefs") && !json.contains("c2VjcmV0"))
+    }
+
+    @Test("An allowed entry is redacted, and an address in its address string is masked too")
+    func allowedEntry() {
+        let entry = Redactor.entry(address: "/ch/01/config/name", bytes: Array("Kick 10.0.0.9".utf8), context: .none)
+        #expect(!entry.bytes.droppedForPrivacy)
+        #expect(entry.bytes.bytes == Array("Kick xx.x.x.x".utf8))
+        #expect(Redactor.entry(address: "/node 10.0.0.9", bytes: [], context: .none).address == "/node xx.x.x.x")
+    }
+
+    @Test("A timed capture keeps its time with the redacted bytes")
+    func timed() throws {
+        let timed = TimedRaw(atMilliseconds: 1_250, bytes: Redactor.capture(Array("ok".utf8), context: .none))
+        #expect(try JSONDecoder().decode(TimedRaw.self, from: JSONEncoder().encode(timed)) == timed)
+    }
+}
