@@ -165,6 +165,32 @@ struct X32CardRoutingTests {
         #expect(X32CardRouting(cardBlocks: [3: 29]).channels.last?.source == .userOut(32), "a user out not read is named, not guessed")
     }
 
+    @Test("A block on user ins reads each user in's source when it was read; one not read has no tap, never a raw input")
+    func userIns() {
+        var userIns: [Int: Int] = [:]
+        for input in 1...8 { userIns[input] = 0 }
+        userIns[1] = 3           // Local In 3
+        userIns[2] = 129         // Card In 1
+        let routing = X32CardRouting(cardBlocks: [0: 32], userIns: userIns)
+        #expect(routing.channels.map(\.source) == [.localInput(3), .cardInput(1), .off, .off, .off, .off, .off, .off])
+        #expect(routing.channels[0].tap == .rawInput)
+        #expect(routing.channels[2].tap == nil, "a user in set to OFF carries nothing")
+        let unread = X32CardRouting(cardBlocks: [0: 32]).channels
+        #expect(unread.first?.source == .userIn(1))
+        #expect(unread.allSatisfy { $0.tap == nil })
+        #expect(X32CardRouting.userIns(ofBank: 35) == 25...32)
+        #expect(X32CardRouting.userIns(ofBank: 29) == nil)
+    }
+
+    @Test("Every user in source number (Bitfocus Companion's X32 module, GetUserInSources): the user out list to 168")
+    func userInSources() {
+        #expect(X32CardRouting.userInSource(ofNumber: 0) == .off)
+        #expect(X32CardRouting.userInSource(ofNumber: 32) == .localInput(32))
+        #expect(X32CardRouting.userInSource(ofNumber: 160) == .cardInput(32))
+        #expect(X32CardRouting.userInSource(ofNumber: 168) == .talkback(external: true))
+        #expect(X32CardRouting.userInSource(ofNumber: 169) == .unknown(169))
+    }
+
     @Test("Every user out source number (Bitfocus Companion's X32 module, GetUserOutSources)")
     func userOutSources() {
         #expect(X32CardRouting.userOutSource(ofNumber: 0) == .off)

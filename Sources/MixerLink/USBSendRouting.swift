@@ -114,7 +114,7 @@ public enum USBRouteSource: Equatable, Hashable, Sendable, Codable {
     case talkback(external: Bool)
     /// X32: user out 1-48, when the user out itself wasn't read.
     case userOut(Int)
-    /// X32: user in 1-32.
+    /// X32: user in 1-32, when the user in itself wasn't read.
     case userIn(Int)
     /// Nothing: an X32 user out set to OFF.
     case off
@@ -159,9 +159,10 @@ public struct XAirUSBRouting: Equatable, Sendable, Codable {
 
     public static let usbChannelCount = 18
 
-    /// The standard routing for a multitrack (Eric, 2026-12-19): USB 1-16 from input channels 1-16 at AIN, the input
-    /// as it arrives, before the fader and the mute (the XR18's factory tap). USB 17-18 from the aux line in L/R at
-    /// AIN, or from the main mix L/R at PRE, before the main fader.
+    /// The standard routing for a multitrack (ShowRecorder #1400, Eric, 2026-12-19): USB 1-16 from input channels
+    /// 1-16, USB 17-18 from the aux line in L/R or the main mix L/R. The taps are this package's choice: AIN for the
+    /// inputs, the signal as it arrives, before the fader and the mute (the XR18's factory tap); PRE for the main mix,
+    /// before the main fader, so a move of it doesn't change the recording.
     public static func standard(lastTwo: LastTwoUSBChannels) -> XAirUSBRouting {
         var routing = XAirUSBRouting()
         for usb in 1...16 { routing.sends[usb] = Send(source: usb - 1, tap: ain) }
@@ -220,9 +221,10 @@ public struct XAirUSBRouting: Equatable, Sendable, Codable {
 
 /// An X32's or M32's card outputs (the X-USB card's 32 USB Channels), routed in blocks of 8:
 /// `/config/routing/CARD/1-8` … `25-32`, each a bank number. A block on user outs carries user outs 1-8 … 25-32,
-/// each set on its own at `/config/userrout/out/01…48`.
+/// each set on its own at `/config/userrout/out/01…48`, and one on user ins carries user ins 1-8 … 25-32, each set at
+/// `/config/userrout/in/01…32`.
 ///
-/// Bank numbers, firmware 4.0 and above (Maillot's `X32SetScene.h`, `Xiaesrtng`; Bitfocus Companion's X32 module,
+/// Bank numbers (Maillot's `X32SetScene.h`, `Xiaesrtng`; Bitfocus Companion's X32 module,
 /// `GetAesCardRouteBlocks`): 0-3 AN1-8 … AN25-32 · 4-9 AES50 A1-8 … A41-48 · 10-15 AES50 B · 16-19 CARD1-8 … CARD25-32
 /// · 20-21 OUT1-8, OUT9-16 · 22-23 P16 1-8, 9-16 · 24 AUX1-6/Mon · 25 AuxIN1-6/TB · 26-31 UOUT1-8 … UOUT41-48 ·
 /// 32-35 UIN1-8 … UIN25-32.
@@ -236,18 +238,22 @@ public struct X32CardRouting: Equatable, Sendable, Codable {
     public var cardBlocks: [Int: Int]
     /// User out (1-48) to its source number. Only those read (the ones a card block carries), or to be written.
     public var userOuts: [Int: Int]
+    /// User in (1-32) to its source number. Only those read (the ones a card block carries), or to be written.
+    public var userIns: [Int: Int]
 
-    public init(cardBlocks: [Int: Int] = [:], userOuts: [Int: Int] = [:]) {
+    public init(cardBlocks: [Int: Int] = [:], userOuts: [Int: Int] = [:], userIns: [Int: Int] = [:]) {
         self.cardBlocks = cardBlocks
         self.userOuts = userOuts
+        self.userIns = userIns
     }
 
-    public var isEmpty: Bool { cardBlocks.isEmpty && userOuts.isEmpty }
+    public var isEmpty: Bool { cardBlocks.isEmpty && userOuts.isEmpty && userIns.isEmpty }
 
     public static let usbChannelCount = 32
 
-    /// The standard routing for a multitrack (Eric, 2026-12-19): card outputs 1-32 from local inputs 1-32, the
-    /// inputs as they arrive, before any fader. Only the inputs on 31-32: see the type's notes.
+    /// The standard routing for a multitrack (ShowRecorder #1400, Eric, 2026-12-19): card outputs 1-32 from local
+    /// inputs 1-32, the inputs as they arrive, before any fader. On a model with 16 local inputs (X32 Compact,
+    /// Producer and Rack, M32R) USB 17-32 then carry empty sockets. Only the inputs on 31-32: see the type's notes.
     public static func standard() -> X32CardRouting {
         X32CardRouting(cardBlocks: [0: 0, 1: 1, 2: 2, 3: 3])
     }
@@ -257,7 +263,7 @@ public struct X32CardRouting: Equatable, Sendable, Codable {
         cardBlocks.keys.sorted().filter { (0...3).contains($0) }.flatMap { block in
             (1...8).map { slot in
                 let usb = block * 8 + slot
-                let source = Self.source(ofBank: cardBlocks[block]!, slot: slot, userOuts: userOuts)
+                let source = Self.source(ofBank: cardBlocks[block]!, slot: slot, userOuts: userOuts, userIns: userIns)
                 return USBChannelRoute(usbChannel: usb, source: source, tap: Self.tap(of: source))
             }
         }
@@ -268,7 +274,12 @@ public struct X32CardRouting: Equatable, Sendable, Codable {
         (26...31).contains(bank) ? ((bank - 26) * 8 + 1)...((bank - 26) * 8 + 8) : nil
     }
 
-    static func source(ofBank bank: Int, slot: Int, userOuts: [Int: Int]) -> USBRouteSource {
+    /// The user ins (1-32) bank `bank` carries, when it is a user in bank.
+    public static func userIns(ofBank bank: Int) -> ClosedRange<Int>? {
+        (32...35).contains(bank) ? ((bank - 32) * 8 + 1)...((bank - 32) * 8 + 8) : nil
+    }
+
+    static func source(ofBank bank: Int, slot: Int, userOuts: [Int: Int], userIns: [Int: Int]) -> USBRouteSource {
         switch bank {
         case 0...3: .localInput(bank * 8 + slot)
         case 4...9: .aes50A((bank - 4) * 8 + slot)
@@ -278,7 +289,8 @@ public struct X32CardRouting: Equatable, Sendable, Codable {
         case 22...23: .ultranet((bank - 22) * 8 + slot)
         case 26...31:
             userOuts[(bank - 26) * 8 + slot].map(userOutSource(ofNumber:)) ?? .userOut((bank - 26) * 8 + slot)
-        case 32...35: .userIn((bank - 32) * 8 + slot)
+        case 32...35:
+            userIns[(bank - 32) * 8 + slot].map(userInSource(ofNumber:)) ?? .userIn((bank - 32) * 8 + slot)
         default: .x32Bank(bank, slot: slot)
         }
     }
@@ -305,21 +317,28 @@ public struct X32CardRouting: Equatable, Sendable, Codable {
         }
     }
 
-    /// Inputs reach the card as they arrive; anything else's tap isn't read.
+    /// What a user in source number is (Bitfocus Companion's X32 module, `GetUserInSources`): the user out list up to
+    /// 168, talkback external. Past that, unknown.
+    public static func userInSource(ofNumber number: Int) -> USBRouteSource {
+        number <= 168 ? userOutSource(ofNumber: number) : .unknown(number)
+    }
+
+    /// Inputs reach the card as they arrive; anything else's tap isn't read. A user in or user out not read has none.
     static func tap(of source: USBRouteSource) -> USBTapPoint? {
         switch source {
-        case .localInput, .aes50A, .aes50B, .cardInput, .auxIn, .userIn: .rawInput
+        case .localInput, .aes50A, .aes50B, .cardInput, .auxIn: .rawInput
         default: nil
         }
     }
 
-    /// The blocks and user outs of this routing that `current` doesn't already have.
+    /// The blocks, user outs and user ins of this routing that `current` doesn't already have.
     public func changes(from current: X32CardRouting) -> X32CardRouting {
         X32CardRouting(cardBlocks: cardBlocks.filter { current.cardBlocks[$0.key] != $0.value },
-                       userOuts: userOuts.filter { current.userOuts[$0.key] != $0.value })
+                       userOuts: userOuts.filter { current.userOuts[$0.key] != $0.value },
+                       userIns: userIns.filter { current.userIns[$0.key] != $0.value })
     }
 
-    /// The blocks and user outs of this routing, as written, that `readBack` doesn't show.
+    /// The blocks, user outs and user ins of this routing, as written, that `readBack` doesn't show.
     public func unconfirmed(in readBack: X32CardRouting) -> X32CardRouting {
         changes(from: readBack)
     }

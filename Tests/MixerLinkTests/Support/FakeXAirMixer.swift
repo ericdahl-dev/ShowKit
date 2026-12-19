@@ -251,7 +251,7 @@ final class FakeXAirMixer: Sendable {
                         Self.applyDueFaders(&state)
                         state.writes.append((message.address, value))
                         if state.ignoredSets.contains(message.address) {
-                            return state.echoesSets
+                            // Taken no notice of, but still a set the desk received.
                         } else if Self.setUSBSend(message.address, value, &state) {
                             // X-Air `/routing/usb/NN/src` and `/pos` (Maillot's XAirSetSceneParse.c): a read of
                             // `/routing/usb/NN` answers both.

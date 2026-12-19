@@ -133,6 +133,37 @@ struct USBRoutingControlTests {
         #expect(try await driver.usbRouting() == before)
     }
 
+    @Test("X32: reads the user ins of a block on user ins; one set to OFF carries nothing")
+    func x32ReadsUserIns() async throws {
+        var state = FakeXAirMixer.State.x32()
+        state.cardBlocks = [32, 1, 2, 3]   // USB 1-8 from User In 1-8
+        for input in 1...8 { state.set[String(format: "/config/userrout/in/%02d", input)] = .int(0) }
+        state.set["/config/userrout/in/01"] = .int(5)
+        let mixer = try await FakeXAirMixer(state)
+
+        guard case .x32(let read) = try await Self.x32(mixer).usbRouting() else { Issue.record("not an X32 routing"); return }
+
+        #expect(read.userIns == [1: 5, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0, 7: 0, 8: 0])
+        #expect(read.channels[0].source == .localInput(5))
+        #expect(read.channels[0].tap == .rawInput)
+        #expect(read.channels[1].source == .off)
+        #expect(read.channels[1].tap == nil)
+        #expect(read.userOuts.isEmpty)
+    }
+
+    @Test("X32: a user out the desk doesn't take, for a block not on user outs, is read back and returned unconfirmed")
+    func x32UnconfirmedUserOut() async throws {
+        var state = FakeXAirMixer.State.x32()
+        for out in 1...2 { state.set[String(format: "/config/userrout/out/%02d", out)] = .int(0) }
+        state.ignoredSets = ["/config/userrout/out/02"]
+        let mixer = try await FakeXAirMixer(state)
+
+        let unconfirmed = try await Self.x32(mixer).setUSBRouting(.x32(X32CardRouting(userOuts: [1: 1, 2: 2])))
+
+        #expect(unconfirmed == .x32(X32CardRouting(userOuts: [2: 2])))
+        #expect(mixer.queries.contains("/config/userrout/out/02"), "read back though no card block carries it")
+    }
+
     @Test("Through the detecting driver: reads and writes go to the found Mixer's own driver")
     func detecting() async throws {
         let mixer = try await FakeXAirMixer(Self.xAirState((0..<18).map { [Int32(36 + $0 % 2), 0] }))

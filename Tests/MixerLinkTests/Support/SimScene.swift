@@ -41,7 +41,10 @@ enum SimScene {
         for pair in scene.links ?? [] { state.set["/config/chlink/\(pair)"] = .int(1) }
         if scene.link_preamps == true { state.set["/config/linkcfg/preamp"] = .int(1) }
         // `/routing/usb/NN` as [source, tap]; a tap left out is 0 (AIN), as in the simulator.
-        for entry in scene.usb_routing ?? [] { state.usbRouting?[entry.usb - 1] = [entry.source, entry.tap ?? 0] }
+        for entry in scene.usb_routing ?? [] {
+            guard (1...18).contains(entry.usb) else { throw UnreadKey(key: "usb_routing.usb \(entry.usb)") }
+            state.usbRouting?[entry.usb - 1] = [entry.source, entry.tap ?? 0]
+        }
         try applyOverrides(json, to: &state)
         return state
     }
