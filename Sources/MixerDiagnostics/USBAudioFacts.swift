@@ -62,6 +62,14 @@ public struct USBAudioFacts: Sendable, Equatable, Codable {
         self.advertisedRates = advertisedRates
         self.mixerFamily = mixerFamily
     }
+
+    /// The advertised rates from a device's list in whole hertz (Core Audio's, through `CoreAudioDevice`), lowest first
+    /// and each once. Nil when the list holds no rate above 0: a device that couldn't be asked has unknown rates, not
+    /// none, so the rate check still tries them rather than noting every one as not offered.
+    public static func advertisedRates(wholeHertz rates: [Int]) -> [Double]? {
+        let positive = Set(rates.filter { $0 > 0 })
+        return positive.isEmpty ? nil : positive.sorted().map(Double.init)
+    }
 }
 
 /// Why the audio route couldn't be read or changed. The raw value is the reason code the report and the app use.
