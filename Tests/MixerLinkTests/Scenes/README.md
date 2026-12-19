@@ -3,3 +3,13 @@
 Copies of the three band scenes from ShowRecorder's Mixer Link test bench (`tools/mixer-sim/scenes/`, identical at ShowRecorder 6b143ab).
 SimScene loads them into the fake mixers, so the drivers are tested against the same bands the Python simulator
 answers with. When a scene changes in ShowRecorder, copy it here too, and the other way round.
+
+The wrong-routing scenes (ShowRecorder #1400) were made here first, using only keys the simulator already reads
+(`usb_routing`, `card_blocks`, `osc`), so they copy into `tools/mixer-sim/scenes/` unchanged:
+
+- `xr18-usb-main-mix.json`: every USB send carries the main mix (L on odd sends, R on even ones), after the main fader.
+- `xr18-usb-post-fader.json`: USB 5 is taken after channel 5's fader (POST); USB 6 before it but following the mute (PRE+M).
+- `x32-usb-upper-empty.json`: card outputs 25-32 come from user outs 25-32, all OFF, so USB 25-32 carry nothing.
+
+The simulator answers each of these as read. It doesn't take the X Air's routing writes (`/routing/usb/NN/src` and
+`/pos`): it knows only `/routing/usb/NN`, and drops a set to an address it doesn't have.

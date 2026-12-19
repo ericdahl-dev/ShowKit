@@ -15,8 +15,10 @@ enum SimScene {
 
     static func xAir(json: Data) throws -> FakeXAirMixer.State {
         try refuseUnreadKeys(json, read: [
-            "": ["family", "about", "network_name", "model", "firmware", "channels", "aux_return", "headamps", "links", "link_preamps"],
+            "": ["family", "about", "network_name", "model", "firmware", "channels", "aux_return", "headamps", "links", "link_preamps",
+                 "usb_routing", "osc"],
             "channels": ["channel", "name", "color"], "aux_return": ["name", "color"], "headamps": ["headamp", "gain_db"],
+            "usb_routing": ["usb", "source", "tap"],
         ])
         let scene = try JSONDecoder().decode(XAirScene.self, from: json)
         var state = FakeXAirMixer.State()
@@ -38,6 +40,9 @@ enum SimScene {
         // Stereo links, and whether they link the preamps too. The fake answers what a client set, so they go there.
         for pair in scene.links ?? [] { state.set["/config/chlink/\(pair)"] = .int(1) }
         if scene.link_preamps == true { state.set["/config/linkcfg/preamp"] = .int(1) }
+        // `/routing/usb/NN` as [source, tap]; a tap left out is 0 (AIN), as in the simulator.
+        for entry in scene.usb_routing ?? [] { state.usbRouting?[entry.usb - 1] = [entry.source, entry.tap ?? 0] }
+        try applyOverrides(json, to: &state)
         return state
     }
 
@@ -46,7 +51,8 @@ enum SimScene {
 
     static func x32(json: Data) throws -> FakeXAirMixer.State {
         try refuseUnreadKeys(json, read: [
-            "": ["family", "about", "network_name", "model", "firmware", "channels", "card_blocks", "input_blocks", "headamps", "links", "link_preamps"],
+            "": ["family", "about", "network_name", "model", "firmware", "channels", "card_blocks", "input_blocks", "headamps", "links", "link_preamps",
+                 "osc"],
             "channels": ["channel", "name", "color", "source", "headamp"], "headamps": ["headamp", "gain_db"],
         ])
         let scene = try JSONDecoder().decode(X32Scene.self, from: json)
@@ -71,6 +77,7 @@ enum SimScene {
         state.playBlocks = nil
         for pair in scene.links ?? [] { state.set["/config/chlink/\(pair)"] = .int(1) }
         if scene.link_preamps == true { state.set["/config/linkcfg/hadly"] = .int(1) }
+        try applyOverrides(json, to: &state)
         return state
     }
 
@@ -112,6 +119,22 @@ enum SimScene {
         return state
     }
 
+    /// `"osc": {"/address": value}`: the simulator sets any parameter as is (`apply_overrides` in `behringer.py`). The
+    /// fake answers a query of an address from what was set there, so each goes there. One int, float or string only;
+    /// a list of values throws `UnreadKey`, as the fake answers one.
+    private static func applyOverrides(_ json: Data, to state: inout FakeXAirMixer.State) throws {
+        guard let scene = try JSONSerialization.jsonObject(with: json) as? [String: Any],
+              let overrides = scene["osc"] as? [String: Any] else { return }
+        for (address, value) in overrides {
+            switch value {
+            case let number as NSNumber where CFNumberIsFloatType(number): state.set[address] = .float(number.floatValue)
+            case let number as NSNumber: state.set[address] = .int(number.int32Value)
+            case let text as String: state.set[address] = .string(text)
+            default: throw UnreadKey(key: "osc.\(address)")
+            }
+        }
+    }
+
     /// Throws `UnreadKey` for a key of the scene that isn't in `read`: the top level's under "", and those of each
     /// entry of a list (or of an object) under its key.
     private static func refuseUnreadKeys(_ json: Data, read: [String: Set<String>]) throws {
@@ -122,7 +145,8 @@ enum SimScene {
             }
         }
         try check(scene, "")
-        for (key, value) in scene {
+        // `osc` holds addresses, not keys: `applyOverrides` reads them all.
+        for (key, value) in scene where key != "osc" {
             for entry in (value as? [[String: Any]]) ?? [value as? [String: Any]].compactMap({ $0 }) { try check(entry, key) }
         }
     }
@@ -193,6 +217,13 @@ enum SimScene {
         var headamps: [Headamp]?
         var links: [String]?
         var link_preamps: Bool?
+        var usb_routing: [USBSend]?
+
+        struct USBSend: Decodable {
+            var usb: Int
+            var source: Int32
+            var tap: Int32?
+        }
 
         struct Strip: Decodable {
             /// 1-16; the aux return has none.

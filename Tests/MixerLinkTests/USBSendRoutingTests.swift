@@ -221,7 +221,7 @@ struct USBSendRoutingTests {
         #expect(xAir.channels.count == 18)
         let x32 = USBSendRouting.x32(.standard())
         #expect(x32.channels.count == 32)
-        #expect(x32.changes(from: x32).isEmpty)
+        #expect(x32.changes(from: x32)?.isEmpty == true)
         #expect(xAir.changes(from: x32) == nil)
         #expect(xAir.unconfirmed(in: xAir).isEmpty)
         #expect(xAir.unconfirmed(in: x32) == xAir, "a read-back from another family confirms nothing")

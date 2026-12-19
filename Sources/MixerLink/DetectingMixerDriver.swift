@@ -186,7 +186,7 @@ extension DetectingMixerDriver: USBReturnControl, USBTrimControl {
     }
 
     /// The found Mixer's driver, finding the Mixer first when nothing has yet.
-    private func foundDriver() async throws(MixerLinkProblem) -> any MixerDriver {
+    func foundDriver() async throws(MixerLinkProblem) -> any MixerDriver {
         if chosen.withLock({ $0 == nil }) { _ = try await identify() }
         return try driver()
     }

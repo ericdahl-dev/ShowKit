@@ -136,7 +136,7 @@ struct USBRoutingControlTests {
     @Test("Through the detecting driver: reads and writes go to the found Mixer's own driver")
     func detecting() async throws {
         let mixer = try await FakeXAirMixer(Self.xAirState((0..<18).map { [Int32(36 + $0 % 2), 0] }))
-        let driver = DetectingMixerDriver(endpoint: MixerEndpoint(host: "127.0.0.1", port: mixer.port), timeout: Loopback.replyTimeout)
+        let driver = DetectingMixerDriver(host: "127.0.0.1", ports: [mixer.port], timeout: Loopback.replyTimeout)
 
         #expect(try await driver.setUSBRouting(.xAir(.standard(lastTwo: .inputs))).isEmpty)
         #expect(try await driver.usbRouting() == .xAir(.standard(lastTwo: .inputs)))

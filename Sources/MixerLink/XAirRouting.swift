@@ -1,6 +1,7 @@
 /// What an X-Air's USB Channel carries (#20), from `/routing/usb/NN` = [source, tap]. Source numbers as read on an
 /// XR18 (firmware 1.26): 0-15 Ch01-16, 16-17 AuxL/R (the aux return), 18-25 FX 1-4 L/R, 26-31 Bus 1-6, 32-35
-/// Send 1-4, 36-37 main L/R. The tap (AIN, IN, PREEQ, POSTEQ, PRE, POST) doesn't change which channel it is.
+/// Send 1-4, 36-37 main L/R. The tap (0-10: AIN, AIN+M, IN, IN+M, PREEQ, PREEQ+M, POSTEQ, POSTEQ+M, PRE, PRE+M, POST;
+/// see `XAirUSBRouting`) doesn't change which channel it is.
 enum XAirRouting {
     enum Target: Equatable, Sendable {
         /// Input channel 1-16.

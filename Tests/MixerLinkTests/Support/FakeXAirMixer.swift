@@ -78,6 +78,8 @@ final class FakeXAirMixer: Sendable {
         var stopsAnsweringAfterWrites: Int?
         /// Addresses the mixer never answers, as one query lost on the network.
         var silentAddresses: Set<String> = []
+        /// Sets the mixer takes no notice of (still echoed and listed in `writes`), as one lost on the network.
+        var ignoredSets: Set<String> = []
         /// Like the real XR18 (firmware 1.26): every set is echoed back to its sender, with no arguments.
         var echoesSets = false
         /// Like the real XR18 in #688: a preamp gain set (`/headamp/…/gain`) takes effect only once the desk has answered
@@ -248,7 +250,12 @@ final class FakeXAirMixer: Sendable {
                     let echo = state.withLock { state -> Bool in
                         Self.applyDueFaders(&state)
                         state.writes.append((message.address, value))
-                        if state.faderEase > 0, message.address.hasSuffix("/mix/fader") {
+                        if state.ignoredSets.contains(message.address) {
+                            return state.echoesSets
+                        } else if Self.setUSBSend(message.address, value, &state) {
+                            // X-Air `/routing/usb/NN/src` and `/pos` (Maillot's XAirSetSceneParse.c): a read of
+                            // `/routing/usb/NN` answers both.
+                        } else if state.faderEase > 0, message.address.hasSuffix("/mix/fader") {
                             state.pendingFaders[message.address] = (value, Date().addingTimeInterval(state.faderEase))
                         } else if state.gainLag > 0, message.address.hasPrefix("/headamp/") {
                             state.pendingGains[message.address] = (value, state.gainLag)
@@ -265,6 +272,16 @@ final class FakeXAirMixer: Sendable {
                 }
                 serve(connection)
             }
+        }
+
+        /// An X-Air `/routing/usb/NN/src` or `/pos` set into `usbRouting`; false for any other address.
+        private static func setUSBSend(_ address: String, _ value: OSCArgument, _ state: inout State) -> Bool {
+            let parts = address.split(separator: "/").map(String.init)
+            guard parts.count == 4, parts[0] == "routing", parts[1] == "usb", let usb = Int(parts[2]),
+                  let field = ["src": 0, "pos": 1][parts[3]], case .int(let number) = value,
+                  state.usbRouting?.indices.contains(usb - 1) == true else { return false }
+            state.usbRouting?[usb - 1][field] = number
+            return true
         }
 
         /// Fader sets whose easing is over take effect, each recorded in `history`.
