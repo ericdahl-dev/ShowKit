@@ -11,11 +11,3 @@ extension TakeContents {
         Int(clamping: stems.compactMap { try? StemFile.inspect($0.file).frameCount }.max() ?? 0)
     }
 }
-
-extension PositionRules {
-    /// The rules for a ShowRecorder Take: its rate and its operator's Markers, as long as its longest Stem
-    /// (`TakeContents.lengthFrames()`, which reads each Stem's header).
-    public init(take: TakeContents) {
-        self.init(take: take, lengthFrames: take.lengthFrames())
-    }
-}

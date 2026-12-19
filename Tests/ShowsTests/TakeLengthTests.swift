@@ -90,6 +90,8 @@ struct TakeLengthTests {
         try handle.seekToEnd()
         try handle.write(contentsOf: Data(repeating: 0, count: 3 * 100))  // 100 more frames the header doesn't declare
         try handle.close()
+        #expect(declared == UInt64(rate))
+        #expect(try StemFile.inspect(url).framesOnDisk == declared + 100)
         #expect(Self.take(rate: rate, [(url, 1)]).lengthFrames() == Int(declared))
     }
 
@@ -101,13 +103,5 @@ struct TakeLengthTests {
         #expect(TakeTransport.open(take).lengthFrames == take.lengthFrames())
         #expect(TakeTransport.open(take).lengthFrames == rate * 3 / 2)
         #expect(TakeTransport.open(Self.take(rate: rate, [])).lengthFrames == 0)
-    }
-
-    @Test("PositionRules for a Take reads its length, rate and Markers", arguments: rates)
-    func positionRules(rate: Int) throws {
-        let take = Self.take(rate: rate, [(try stem("1.wav", frames: rate * 4, rate: rate), 1)], markers: [rate * 3, rate])
-        let rules = PositionRules(take: take)
-        #expect(rules == PositionRules(lengthFrames: rate * 4, sampleRate: Double(rate), markers: [rate, rate * 3]))
-        #expect(rules == PositionRules(take: take, lengthFrames: take.lengthFrames()))
     }
 }
