@@ -18,6 +18,9 @@ import Synchronization
 /// The device is pinned at the first `route()`, by UID, so a default input that changes partway through a check doesn't
 /// move the trials or the restore to another device. Every call reads the device again: a `CoreAudioDevice`'s rate is
 /// a snapshot from when it was made.
+///
+/// `route`, `trial` and `restore` are `@concurrent`: setting a rate waits up to a second for the interface to settle,
+/// so they never block the caller's actor.
 public final class CoreAudioRouteProbe: AudioRouteProbe {
     public let triesRates: Bool
     private let pinnedUID: Mutex<String?>
@@ -40,7 +43,7 @@ public final class CoreAudioRouteProbe: AudioRouteProbe {
         self.requireMicrophone = requireMicrophone
     }
 
-    public func route() async throws(RouteProblem) -> USBAudioFacts? {
+    @concurrent public func route() async throws(RouteProblem) -> USBAudioFacts? {
         try await requireMicrophone()
         guard let device = device() else { return nil }
         return Self.facts(of: device)
@@ -50,7 +53,7 @@ public final class CoreAudioRouteProbe: AudioRouteProbe {
     /// refuses the rate; an interface that keeps its own rate (an XR18 stays at the rate set on the Mixer) is a trial
     /// at that rate, so the probe notes the rate as not offered. Without `triesRates` it changes nothing and throws
     /// `other`; `RateProbe` never asks then.
-    public func trial(sampleRate: Double) async throws(RouteProblem) -> RateTrial {
+    @concurrent public func trial(sampleRate: Double) async throws(RouteProblem) -> RateTrial {
         guard triesRates else { throw .other }
         guard let device = device() else { throw .noRoute }
         do {
@@ -67,7 +70,7 @@ public final class CoreAudioRouteProbe: AudioRouteProbe {
 
     /// Sets the interface back to `sampleRate` when a trial may have moved it. Without `triesRates` nothing was changed,
     /// so nothing is written.
-    public func restore(sampleRate: Double) async {
+    @concurrent public func restore(sampleRate: Double) async {
         guard triesRates, let device = device(), device.sampleRate != sampleRate else { return }
         _ = try? CoreAudioDevice.settingSampleRate(Int(sampleRate.rounded()), of: device)
     }

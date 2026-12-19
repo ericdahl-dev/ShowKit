@@ -27,14 +27,15 @@ public enum MixerCheckAudioSession {
 /// type (`isUSB` is port type `.usbAudio`), the channel counts and the current rate. iOS doesn't list the rates a route
 /// offers, so `advertisedRates` is nil and every rate is tried. `trial` asks for the rate as the session's preferred
 /// rate, reactivates the session and reads back the rate and the route; `restore` puts back the preferred rate the
-/// session had before the first trial.
+/// session had before the first trial. All three are `@concurrent`: `setActive` is synchronous and can take a while,
+/// so they never block the caller's actor.
 public final class SessionRouteProbe: AudioRouteProbe {
     /// The session's preferred rate before the first trial; 0 means it had none.
     private let originalPreferredRate = Mutex<Double?>(nil)
 
     public init() {}
 
-    public func route() async throws(RouteProblem) -> USBAudioFacts? {
+    @concurrent public func route() async throws(RouteProblem) -> USBAudioFacts? {
         try await LiveAudioDevices.requireMicrophone()
         do {
             try MixerCheckAudioSession.activate()
@@ -50,7 +51,7 @@ public final class SessionRouteProbe: AudioRouteProbe {
             mixerFamily: MixerFamilyCode(audioInterfaceName: input.portName))
     }
 
-    public func trial(sampleRate: Double) async throws(RouteProblem) -> RateTrial {
+    @concurrent public func trial(sampleRate: Double) async throws(RouteProblem) -> RateTrial {
         let session = AVAudioSession.sharedInstance()
         guard let before = session.currentRoute.inputs.first else { throw .noRoute }
         let preferred = session.preferredSampleRate
@@ -71,7 +72,7 @@ public final class SessionRouteProbe: AudioRouteProbe {
 
     /// Puts back the preferred rate from before the first trial (or `sampleRate`, when the session had none) and
     /// reactivates the session.
-    public func restore(sampleRate: Double) async {
+    @concurrent public func restore(sampleRate: Double) async {
         let session = AVAudioSession.sharedInstance()
         let original = originalPreferredRate.withLock { $0 } ?? 0
         try? session.setPreferredSampleRate(original > 0 ? original : sampleRate)
