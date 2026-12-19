@@ -108,9 +108,45 @@ struct RateProbeTests {
         #expect(fake.trials.isEmpty && fake.restores.isEmpty)
     }
 
+    @Test("A route that doesn't try rates (the Mac, unless the person opts in) changes nothing: every rate it lists is not tried",
+          arguments: rates)
+    func ratesNotTried(original: Double) async throws {
+        let fake = FakeAudioRoute(route: Self.route(rate: original, advertised: [44_100, 48_000]), offeredRates: Self.rates,
+                                  triesRates: false)
+        #expect(!fake.triesRates)
+        let result = try await RateProbe.run(fake)
+        #expect(fake.trials.isEmpty, "no rate is asked for")
+        #expect(fake.restores.isEmpty, "nothing changed, so nothing is restored")
+        #expect(fake.currentRate == original)
+        #expect(result.results.map(\.sampleRate) == Self.rates)
+        #expect(result.results.map(\.outcome) == [.notTried, .notTried, .notOffered, .notOffered])
+        #expect(result.results.allSatisfy { $0.actualRate == nil && $0.reason == nil })
+        #expect(result.originalRate == original && result.restored && !result.canceled)
+    }
+
+    @Test("A route tries rates unless it says otherwise")
+    func triesRatesByDefault() {
+        struct Plain: AudioRouteProbe {
+            func route() async throws(RouteProblem) -> USBAudioFacts? { nil }
+            func trial(sampleRate: Double) async throws(RouteProblem) -> RateTrial { RateTrial(requested: sampleRate, actual: sampleRate) }
+            func restore(sampleRate: Double) async {}
+        }
+        #expect(Plain().triesRates)
+        #expect(FakeAudioRoute(route: nil).triesRates)
+    }
+
+    @Test("Core Audio's offered rates, in whole hertz, become the advertised rates; an empty list is unknown, not none")
+    func advertisedRates() {
+        #expect(USBAudioFacts.advertisedRates(wholeHertz: [44_100, 48_000, 96_000]) == [44_100, 48_000, 96_000])
+        #expect(USBAudioFacts.advertisedRates(wholeHertz: [96_000, 48_000, 48_000]) == [48_000, 96_000])
+        #expect(USBAudioFacts.advertisedRates(wholeHertz: [48_000]) == [48_000])
+        #expect(USBAudioFacts.advertisedRates(wholeHertz: []) == nil)
+        #expect(USBAudioFacts.advertisedRates(wholeHertz: [0, -1]) == nil)
+    }
+
     @Test("The result round-trips through JSON with stable outcome names")
     func resultRoundTrips() throws {
-        #expect(RateOutcome.allCases.map(\.rawValue) == ["accepted", "notOffered", "failed"])
+        #expect(RateOutcome.allCases.map(\.rawValue) == ["accepted", "notOffered", "failed", "notTried"])
         let result = RateProbeResult(originalRate: 48_000, results: [
             RateResult(sampleRate: 44_100, outcome: .notOffered, actualRate: 48_000),
             RateResult(sampleRate: 88_200, outcome: .failed, reason: RouteProblem.rateRejected.rawValue),

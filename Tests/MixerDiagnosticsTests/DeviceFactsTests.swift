@@ -68,6 +68,26 @@ struct DeviceFactsTests {
         #expect(try JSONDecoder().decode(DeviceFacts.self, from: JSONEncoder().encode(facts)) == facts)
     }
 
+    @Test("The platform from a model identifier's family", arguments: [
+        ("iPhone16,1", DevicePlatform.iPhone), ("iPhone18,5", .iPhone), ("iPad13,18", .iPad), ("iPad16,6", .iPad),
+        ("Mac14,2", .mac), ("MacBookPro18,3", .mac), ("Macmini9,1", .mac), ("iMac24,1", .mac), ("VirtualMac2,1", .mac),
+    ])
+    func platform(identifier: String, platform: DevicePlatform) {
+        #expect(DevicePlatform(modelIdentifier: identifier) == platform)
+    }
+
+    @Test("An identifier of no known family gives no platform", arguments: ["arm64", "x86_64", "", "AppleTV14,1", "Watch7,1"])
+    func noPlatform(identifier: String) {
+        #expect(DevicePlatform(modelIdentifier: identifier) == nil)
+    }
+
+    @Test("The OS version as the report shows it: the patch only when there is one")
+    func osVersion() {
+        #expect(DeviceFacts.osVersion(major: 26, minor: 2, patch: 0) == "26.2")
+        #expect(DeviceFacts.osVersion(major: 26, minor: 0, patch: 0) == "26.0")
+        #expect(DeviceFacts.osVersion(major: 26, minor: 1, patch: 3) == "26.1.3")
+    }
+
     @Test("A fixed source gives the facts it was made with")
     func fixedSource() {
         let facts = DeviceFacts(platform: .iPad, modelIdentifier: "iPad13,18", osVersion: "26.0")

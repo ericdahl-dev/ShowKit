@@ -140,6 +140,14 @@ public final class SignalCapture: @unchecked Sendable {
         clipped.deallocate()
     }
 
+    /// Host-time ticks per second from the Mach timebase (`mach_timebase_info`'s numerator and denominator, where a
+    /// tick is numerator / denominator nanoseconds): 24 MHz on Apple silicon (125 / 3), 1 GHz on Intel (1 / 1). Nil for
+    /// a timebase with a 0 in it.
+    public static func hostTicksPerSecond(timebaseNumerator numerator: UInt32, denominator: UInt32) -> Double? {
+        guard numerator > 0, denominator > 0 else { return nil }
+        return 1e9 * Double(denominator) / Double(numerator)
+    }
+
     /// The input handler to start the device with.
     public var handler: AudioInputHandler { Self.makeHandler(self) }
 

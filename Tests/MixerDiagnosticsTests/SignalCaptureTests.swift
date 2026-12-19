@@ -194,4 +194,12 @@ struct SignalCaptureTests {
         #expect(summary.channels.allSatisfy { $0.peakDBFS == nil && $0.rmsDBFS == nil && !$0.hasSignal })
         _ = try JSONEncoder().encode(summary)
     }
+
+    @Test("Host ticks per second from the Mach timebase: 24 MHz on Apple silicon, nanoseconds on Intel")
+    func hostTicks() {
+        #expect(SignalCapture.hostTicksPerSecond(timebaseNumerator: 125, denominator: 3) == 24_000_000)
+        #expect(SignalCapture.hostTicksPerSecond(timebaseNumerator: 1, denominator: 1) == 1_000_000_000)
+        #expect(SignalCapture.hostTicksPerSecond(timebaseNumerator: 0, denominator: 1) == nil)
+        #expect(SignalCapture.hostTicksPerSecond(timebaseNumerator: 1, denominator: 0) == nil)
+    }
 }

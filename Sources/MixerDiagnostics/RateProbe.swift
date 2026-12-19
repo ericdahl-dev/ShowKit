@@ -12,6 +12,14 @@ public protocol AudioRouteProbe: Sendable {
     /// Puts the route back to `sampleRate`, as well as it can. Never throws: the probe reads the route back to see
     /// whether it worked.
     func restore(sampleRate: Double) async
+    /// Whether the rate check may try rates on this route. False where trying one is a change the person hasn't agreed
+    /// to (on the Mac a rate trial changes the interface's rate for every app, so it is opt-in): the check then tries
+    /// and restores nothing, and notes each rate as not tried. True unless a route says otherwise.
+    var triesRates: Bool { get }
+}
+
+extension AudioRouteProbe {
+    public var triesRates: Bool { true }
 }
 
 /// One rate asked for, and the rate the route ran at afterwards. A route that stays where it was (an XR18 only runs at
@@ -34,6 +42,9 @@ public enum RateOutcome: String, Sendable, Equatable, Hashable, Codable, CaseIte
     case notOffered
     /// Asking for the rate threw; `RateResult.reason` says why.
     case failed
+    /// Not asked for: the route doesn't try rates (`AudioRouteProbe.triesRates`), so nothing was changed. Says nothing
+    /// about whether the route takes the rate.
+    case notTried
 }
 
 /// One rate's result.
@@ -82,10 +93,20 @@ public enum RateProbe {
     /// A rate the route advertises leaving out is noted as not offered without being tried. A trial that throws is
     /// noted as failed, and the next rate is tried. On cancel no further rate is tried. The restore runs in an
     /// unstructured task that the run awaits, so it isn't canceled with the run and always happens.
+    ///
+    /// A route that doesn't try rates (`triesRates` false) is never asked for a rate or restored: each rate it lists is
+    /// noted as not tried, and `restored` says whether it still reads at the original rate.
     /// Throws `noRoute` when there is no route to try, and whatever reading the route throws; nothing is changed then.
     public static func run(_ probe: any AudioRouteProbe, rates: [Double] = standardRates) async throws(RouteProblem) -> RateProbeResult {
         guard let route = try await probe.route() else { throw .noRoute }
         let original = route.sampleRate
+        guard probe.triesRates else {
+            let results = rates.map { rate in
+                RateResult(sampleRate: rate, outcome: route.advertisedRates.map { $0.contains(rate) } ?? true ? .notTried : .notOffered)
+            }
+            let unchanged = (try? await probe.route())?.sampleRate == original
+            return RateProbeResult(originalRate: original, results: results, restored: unchanged)
+        }
         var results: [RateResult] = []
         var canceled = false
         for rate in rates {
