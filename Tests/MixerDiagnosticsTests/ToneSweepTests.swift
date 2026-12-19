@@ -139,7 +139,8 @@ struct ToneSweepTests {
     func chosenReturns() async throws {
         let device = FakeAudioDevice(inputChannelCount: 0, outputChannelCount: 4)
         let plan = ToneSweepPlan(usbReturns: [3, 9, 1])
-        let result = try await ToneSweep.run(on: device, plan: plan) { _ in .heard }
+        // Nothing renders, so the fade is never seen to finish: a short timeout keeps the test quick.
+        let result = try await ToneSweep.run(on: device, plan: plan, fadeTimeout: .milliseconds(20)) { _ in .heard }
         #expect(result.results.map(\.usbReturn) == [3, 1])
     }
 
@@ -147,7 +148,8 @@ struct ToneSweepTests {
     func cancel(rate: Double) async throws {
         let device = FakeAudioDevice(inputChannelCount: 0, outputChannelCount: 4, sampleRate: rate)
         let task = Task {
-            try await ToneSweep.run(on: device, plan: ToneSweepPlan()) { usbReturn in
+            // Nothing renders, so the fade is never seen to finish: a short timeout keeps the test quick.
+            try await ToneSweep.run(on: device, plan: ToneSweepPlan(), fadeTimeout: .milliseconds(20)) { usbReturn in
                 if usbReturn == 2 {
                     // The person taps Stop while the second tone plays: the wait for their answer ends at once.
                     withUnsafeCurrentTask { $0?.cancel() }
@@ -333,9 +335,87 @@ struct ToneSweepTests {
     func loudestPlan() async throws {
         for plan in [ToneSweepPlan(levelDBFS: -12), ToneSweepPlan(rampMilliseconds: 0)] {
             let device = CountingOutput()
-            let result = try await ToneSweep.run(on: device, plan: plan) { _ in .heard }
+            let result = try await ToneSweep.run(on: device, plan: plan, fadeTimeout: .milliseconds(20)) { _ in .heard }
             #expect(device.starts == 1 && result.results.count == 2)
         }
+    }
+
+    @Test("Playing a return clears the silent flag at once, before any block renders, so a poll or a cancel right after it waits for the fade")
+    func playClearsSilence() {
+        let device = FakeAudioDevice(inputChannelCount: 0, outputChannelCount: 2, sampleRate: 48_000)
+        let renderer = ToneRenderer(plan: ToneSweepPlan(), sampleRate: 48_000, channelCount: 2)
+        try? device.start(output: renderer.handler)
+        _ = device.pull(frameCount: 64)
+        #expect(renderer.isSilent)
+
+        renderer.play(usbReturn: 1)
+        #expect(!renderer.isSilent, "a poll right after play must not read the last block's silence")
+        renderer.stop()
+        #expect(!renderer.isSilent, "stopped before any block rendered: not yet known to be silent")
+
+        _ = device.pull(frameCount: 64)
+        #expect(renderer.isSilent, "nothing had sounded, so the next block ends silent")
+
+        renderer.play(usbReturn: 2)
+        _ = device.pull(frameCount: 64)
+        renderer.stop()
+        #expect(!renderer.isSilent, "still fading out")
+        _ = device.pull(frameCount: ToneSweepPlan().rampFrames(sampleRate: 48_000) + 64)
+        #expect(renderer.isSilent)
+    }
+
+    @Test("Stopping when nothing plays leaves the output silent")
+    func stopWhenSilent() {
+        let renderer = ToneRenderer(plan: ToneSweepPlan(), sampleRate: 48_000, channelCount: 2)
+        renderer.stop()
+        renderer.play(usbReturn: nil)
+        renderer.play(usbReturn: 9)
+        #expect(renderer.isSilent)
+    }
+
+    @Test("A ramp longer than 1 second is refused, however finite", arguments: [1_000.5, 2_000, 1e12, Double.greatestFiniteMagnitude])
+    func enormousRamp(ramp: Double) async {
+        #expect(!ToneSweepPlan(rampMilliseconds: ramp).isValid)
+        let device = CountingOutput()
+        await #expect(throws: ToneSweepProblem.invalidPlan) {
+            try await ToneSweep.run(on: device, plan: ToneSweepPlan(rampMilliseconds: ramp)) { _ in .heard }
+        }
+        #expect(device.starts == 0)
+    }
+
+    @Test("A ramp of exactly 1 second plays")
+    func longestRamp() {
+        #expect(ToneSweepPlan.maximumRampMilliseconds == 1_000)
+        #expect(ToneSweepPlan(rampMilliseconds: 1_000).isValid)
+    }
+
+    @Test("A tone at or above the device's Nyquist frequency is refused before anything starts", arguments: rates)
+    func nyquist(rate: Double) async throws {
+        for frequency in [rate / 2, rate / 2 + 1, rate] {
+            let device = FakeAudioDevice(inputChannelCount: 0, outputChannelCount: 2, sampleRate: rate)
+            let asked = Asked()
+            await #expect(throws: ToneSweepProblem.invalidPlan) {
+                try await ToneSweep.run(on: device, plan: ToneSweepPlan(frequency: frequency)) { usbReturn in
+                    asked.seen.withLock { $0.append((usbReturn, nil)) }
+                    return .heard
+                }
+            }
+            #expect(!device.isOutputRunning && asked.all.isEmpty)
+        }
+        // Just below Nyquist still plays.
+        let device = CountingOutput()
+        let below = try await ToneSweep.run(on: device, plan: ToneSweepPlan(frequency: device.sampleRate / 2 - 1),
+                                            fadeTimeout: .milliseconds(20)) { _ in .heard }
+        #expect(device.starts == 1 && below.results.count == 2)
+    }
+
+    @Test("A device that reports no sample rate is refused, not trapped on")
+    func zeroRate() async {
+        let device = FakeAudioDevice(inputChannelCount: 0, outputChannelCount: 2, sampleRate: 0)
+        await #expect(throws: ToneSweepProblem.invalidPlan) {
+            try await ToneSweep.run(on: device, plan: ToneSweepPlan()) { _ in .heard }
+        }
+        #expect(!device.isOutputRunning)
     }
 
     @Test("Answers and problems have stable codes")
