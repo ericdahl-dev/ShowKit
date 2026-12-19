@@ -110,6 +110,21 @@ public enum DriveStatus: Equatable, Sendable {
     case unavailable(DriveProblem)
 }
 
+/// The free space a write can count on, from a volume's two figures. The "important usage" figure counts purgeable
+/// space the system may not free in time, so trusting it alone let low-space checks pass and the write then fail
+/// (NSCocoaErrorDomain 640, ShowRecorder #992): the smaller figure wins. A volume that reports no important figure
+/// (nil, or 0 as external Drives do) gives the plain one; a missing plain figure leaves the important one.
+func usableBytes(important: Int64?, plain: Int?) -> Int64 {
+    let important = important.flatMap { $0 > 0 ? $0 : nil }
+    let plain = plain.map(Int64.init)
+    switch (important, plain) {
+    case let (important?, plain?): return min(important, plain)
+    case let (important?, nil): return important
+    case let (nil, plain?): return plain
+    case (nil, nil): return 0
+    }
+}
+
 // Security-scoped bookmarks exist only in Apple's Foundation, so the store is left out elsewhere (Linux, #13).
 #if canImport(Darwin)
 /// The operator's Drive folder: chosen once, remembered with a security-scoped bookmark.
@@ -252,11 +267,11 @@ public struct DriveFolderStore: Sendable {
         try FileManager.default.removeItem(at: probe)
     }
 
-    /// Free space on the volume holding `url` (for example the Device's Documents folder).
+    /// Free space on the volume holding `url` (for example the Device's Documents folder): the smaller of its two
+    /// figures (`usableBytes(important:plain:)`).
     public static func availableBytes(at url: URL) -> Int64 {
         let values = try? url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey])
-        if let important = values?.volumeAvailableCapacityForImportantUsage, important > 0 { return important }
-        return Int64(values?.volumeAvailableCapacity ?? 0)
+        return usableBytes(important: values?.volumeAvailableCapacityForImportantUsage, plain: values?.volumeAvailableCapacity)
     }
 
     /// Free space where `folder` is, or will be once it's made: until then, read at its nearest existing parent.
