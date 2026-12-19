@@ -113,16 +113,18 @@ public enum DriveStatus: Equatable, Sendable {
 /// The free space a write can count on, from a volume's two figures. The "important usage" figure counts purgeable
 /// space the system may not free in time, so trusting it alone let low-space checks pass and the write then fail
 /// (NSCocoaErrorDomain 640, ShowRecorder #992): the smaller figure wins. A volume that reports no important figure
-/// (nil, or 0 as external Drives do) gives the plain one; a missing plain figure leaves the important one.
+/// (nil, or 0 as external Drives do) gives the plain one; a missing plain figure leaves the important one. Never below 0.
 func usableBytes(important: Int64?, plain: Int?) -> Int64 {
     let important = important.flatMap { $0 > 0 ? $0 : nil }
     let plain = plain.map(Int64.init)
+    let usable: Int64
     switch (important, plain) {
-    case let (important?, plain?): return min(important, plain)
-    case let (important?, nil): return important
-    case let (nil, plain?): return plain
-    case (nil, nil): return 0
+    case let (important?, plain?): usable = min(important, plain)
+    case let (important?, nil): usable = important
+    case let (nil, plain?): usable = plain
+    case (nil, nil): usable = 0
     }
+    return max(0, usable)
 }
 
 // Security-scoped bookmarks exist only in Apple's Foundation, so the store is left out elsewhere (Linux, #13).
