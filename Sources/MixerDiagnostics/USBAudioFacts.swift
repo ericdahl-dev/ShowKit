@@ -10,7 +10,8 @@ public enum MixerFamilyCode: String, Sendable, Equatable, Hashable, Codable, Cas
     case x32
     /// Behringer WING. Named from the USB device name only; Mixer Check never probes for one.
     case wing
-    /// A Mixer of another family.
+    /// A Mixer of another family. The live adapters (plan PR 5) map the MixerLink families that the diagnostics don't
+    /// model into this case, so a Mixer from any family still has a code in the report.
     case other
 
     /// The family a USB audio device's name points to, as MixerLink reads interface names; nil when the name points to
