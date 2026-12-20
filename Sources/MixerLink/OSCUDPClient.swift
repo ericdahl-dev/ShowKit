@@ -41,8 +41,11 @@ actor OSCUDPClient {
         }
     }
 
+    /// On the network the Mixer was found on, when the endpoint names one the system lists (#92); a rebuild looks it up
+    /// again, so a USB Ethernet adapter plugged back in is used again.
     private static func makeConnection(to endpoint: MixerEndpoint) -> NWConnection {
-        NWConnection(host: NWEndpoint.Host(endpoint.host), port: NWEndpoint.Port(rawValue: endpoint.port) ?? 10024, using: .udp)
+        NWConnection(host: NWEndpoint.Host(endpoint.host), port: NWEndpoint.Port(rawValue: endpoint.port) ?? 10024,
+                     using: endpoint.udpParameters())
     }
 
     deinit {

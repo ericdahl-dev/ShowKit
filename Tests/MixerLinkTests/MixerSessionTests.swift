@@ -578,10 +578,13 @@ struct MixerSessionTests {
 
     /// A session that searches `plan` and finds `found` there, with the #1018 check on; `endpoints` records each
     /// connection, `scans` each scan. The Mixer at every address is "FOH".
+    /// `listsInterface` false: the system lists none of the networks, so a Link can't be held to the one a Mixer was found on.
     func session(plan: ScanPlan = Self.twoNetworks, finding found: [FoundMixer], remembering address: String? = nil,
-                 endpoints: Endpoints = Endpoints(), scans: Counter = Counter()) -> (MixerSession, MixerLinkController) {
+                 endpoints: Endpoints = Endpoints(), scans: Counter = Counter(),
+                 listsInterface: Bool = true) -> (MixerSession, MixerLinkController) {
         let driver = FakeMixerDriver(gainControl: StubGainControl())
-        let link = MixerLinkController(makeDriver: { endpoint, _ in endpoints.add(endpoint); return driver })
+        let link = MixerLinkController(makeDriver: { endpoint, _ in endpoints.add(endpoint); return driver },
+                                       listsInterface: { _ in listsInterface })
         let store = UserDefaults(suiteName: "MixerSessionTests-\(UUID().uuidString)")!
         if let address { store.set(address, forKey: "mixerAddress") }
         let session = MixerSession(link: link, store: store, plan: { plan }, scan: { searched in
@@ -663,6 +666,57 @@ struct MixerSessionTests {
         #expect(session.gainControl == nil, "same address and name, but over Wi-Fi: not the Mixer picked on USB Ethernet")
     }
 
+    @Test("A Mixer picked on USB Ethernet gets no gain when the Link can't be held to that network: it may be on the other desk (#92)")
+    func pickedUSBMixerNeedsTheLinksNetwork() async {
+        let rows = [Self.foh(on: Self.usbEthernet), Self.foh(on: Self.wifi)]
+        let (session, link) = session(finding: rows, listsInterface: false)
+        await session.ready(interfaceName: "XR18", usbChannelCount: 18)
+
+        await session.choose(rows[0], among: rows)
+
+        #expect(link.identity != nil, "linked, unbound")
+        #expect(link.interfaceName == nil)
+        #expect(session.gainControl == nil, "the Link can't vouch that it's on USB Ethernet")
+    }
+
+    @Test("A pick on USB Ethernet the Link can't be held to gets no gain even when the check finds only one: the other desk's reply may be lost (#92)")
+    func unvouchedPickNeverFallsBackToOnlyOne() async {
+        // The check's scan sees only the USB Ethernet row; a desk at the same address on Wi-Fi didn't answer it.
+        let (session, link) = session(finding: [Self.foh(on: Self.usbEthernet)], listsInterface: false)
+        await session.ready(interfaceName: "XR18", usbChannelCount: 18)
+
+        await session.choose(Self.foh(on: Self.usbEthernet), among: [Self.foh(on: Self.usbEthernet), Self.foh(on: Self.wifi)])
+
+        #expect(link.interfaceName == nil)
+        #expect(session.usbMixerCheck == .onlyOne)
+        #expect(session.gainControl == nil, "picked on USB Ethernet, and the Link can't say it's there")
+    }
+
+    @Test("A Template's Mixer found by name at its saved address, but on another network than the Link's, is linked on that network (#92)")
+    func templateMixerAtSameAddressOnAnotherNetwork() async {
+        let endpoints = Endpoints()
+        var band = FakeMixerDriver.State()
+        band.identity = MixerIdentity(networkName: "BAND", model: "XR18", firmware: "1.22")
+        let onWiFi = FakeMixerDriver(band), onUSBEthernet = FakeMixerDriver()  // "FOH"
+        // Unbound, the address reaches BAND over Wi-Fi; held to USB Ethernet, it reaches FOH.
+        let link = MixerLinkController(makeDriver: { endpoint, _ in
+            endpoints.add(endpoint)
+            return endpoint.interfaceName == "en2" ? onUSBEthernet : onWiFi
+        }, listsInterface: { _ in true })
+        let store = UserDefaults(suiteName: "MixerSessionTests-\(UUID().uuidString)")!
+        let session = MixerSession(link: link, store: store, plan: { Self.twoNetworks }, scan: { _ in
+            [FoundMixer(host: "10.0.0.50", identity: Self.fohIdentity, interface: Self.usbEthernet)]
+        }, checksUSBMixer: { false })
+        await session.ready(interfaceName: "XR18", usbChannelCount: 18)
+
+        await session.follow(mixerAt: "10.0.0.50", named: "FOH")
+
+        #expect(endpoints.hosts == ["10.0.0.50", "10.0.0.50"])
+        #expect(endpoints.interfaceNames == [nil, "en2"])
+        #expect(link.identity?.networkName == "FOH")
+        #expect(link.interfaceName == "en2")
+    }
+
     @Test("An address typed in Settings links unbound, even right after a Link made on a found Mixer's network (#92)")
     func typedAddressIsUnbound() async {
         let endpoints = Endpoints()
@@ -695,7 +749,8 @@ struct MixerSessionTests {
         var band = FakeMixerDriver.State()
         band.identity = bandName
         let drivers = ["10.0.0.40": FakeMixerDriver(band), "10.0.0.41": FakeMixerDriver()]  // .41 is "FOH"
-        let link = MixerLinkController(makeDriver: { endpoint, _ in endpoints.add(endpoint); return drivers[endpoint.host]! })
+        let link = MixerLinkController(makeDriver: { endpoint, _ in endpoints.add(endpoint); return drivers[endpoint.host]! },
+                                       listsInterface: { _ in true })
         let store = UserDefaults(suiteName: "MixerSessionTests-\(UUID().uuidString)")!
         let foh = FoundMixer(host: "10.0.0.41", identity: Self.fohIdentity, interface: Self.wifi)
         let session = MixerSession(link: link, store: store, plan: { Self.twoNetworks }, scan: { _ in

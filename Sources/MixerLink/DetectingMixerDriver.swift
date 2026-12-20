@@ -20,18 +20,28 @@ public final class DetectingMixerDriver: MixerDriver {
     }
 
     private let host: String
+    /// The Mixer's endpoint, with the network it was found on (#92), kept for every port asked.
+    private let base: MixerEndpoint
     private let candidates: [Candidate]
     private let timeout: Duration
     private let makeDriver: @Sendable (MixerFamily, MixerEndpoint, Duration) -> any MixerDriver
     /// The family and driver of the Mixer that answered, once `identify` has found one.
     private let chosen = Mutex<(family: MixerFamily, driver: any MixerDriver)?>(nil)
 
-    /// `makeDriver` builds a family's driver for an endpoint; a test passes its own to count them.
-    public init(
-        host: String, candidates: [Candidate], timeout: Duration = .seconds(1.5),
+    /// `makeDriver` builds a family's driver for an endpoint; a test passes its own to count them. `interfaceName` is
+    /// the network the Mixer was found on, if it was (#92).
+    public convenience init(
+        host: String, interfaceName: String? = nil, candidates: [Candidate], timeout: Duration = .seconds(1.5),
         makeDriver: @escaping @Sendable (MixerFamily, MixerEndpoint, Duration) -> any MixerDriver = { $0.makeDriver(endpoint: $1, timeout: $2) }
     ) {
-        self.host = host
+        self.init(base: MixerEndpoint(host: host, interfaceName: interfaceName), candidates: candidates, timeout: timeout,
+                  makeDriver: makeDriver)
+    }
+
+    init(base: MixerEndpoint, candidates: [Candidate], timeout: Duration,
+         makeDriver: @escaping @Sendable (MixerFamily, MixerEndpoint, Duration) -> any MixerDriver) {
+        host = base.host
+        self.base = base
         self.candidates = candidates
         self.timeout = timeout
         self.makeDriver = makeDriver
@@ -45,8 +55,16 @@ public final class DetectingMixerDriver: MixerDriver {
         self.init(host: host, candidates: candidates, timeout: timeout)
     }
 
-    public convenience init(endpoint: MixerEndpoint, timeout: Duration = .seconds(1.5)) {
-        self.init(host: endpoint.host, candidates: Self.candidates(for: endpoint), timeout: timeout)
+    public convenience init(
+        endpoint: MixerEndpoint, timeout: Duration = .seconds(1.5),
+        makeDriver: @escaping @Sendable (MixerFamily, MixerEndpoint, Duration) -> any MixerDriver = { $0.makeDriver(endpoint: $1, timeout: $2) }
+    ) {
+        self.init(base: endpoint, candidates: Self.candidates(for: endpoint), timeout: timeout, makeDriver: makeDriver)
+    }
+
+    /// The Mixer's endpoint on `port`, on the network it was found on.
+    private func endpoint(port: UInt16) -> MixerEndpoint {
+        base.on(port: port)
     }
 
     /// Every family on its own port, the endpoint's first. A port no family listens on was typed on purpose (a mixer
@@ -75,8 +93,9 @@ public final class DetectingMixerDriver: MixerDriver {
         }
         let found = await withTaskGroup(of: (Candidate, any MixerDriver, Result<MixerIdentity, MixerLinkProblem>).self) { group in
             for candidate in candidates {
-                group.addTask { [host, timeout, makeDriver] in
-                    let probe = makeDriver(candidate.family, MixerEndpoint(host: host, port: candidate.port), timeout)
+                let endpoint = endpoint(port: candidate.port)
+                group.addTask { [timeout, makeDriver] in
+                    let probe = makeDriver(candidate.family, endpoint, timeout)
                     return (candidate, probe, await Self.identity(of: probe))
                 }
             }
@@ -103,7 +122,7 @@ public final class DetectingMixerDriver: MixerDriver {
             // A Mixer of another family than the port's (an X32 behind a port typed on purpose) needs its own driver:
             // let go of the probe first, so its connection isn't open beside the new one.
             probe = nil
-            driver = makeDriver(family, MixerEndpoint(host: host, port: candidate.port), timeout)
+            driver = makeDriver(family, endpoint(port: candidate.port), timeout)
         }
         chosen.withLock { $0 = (family, driver) }
         return identity
@@ -124,7 +143,7 @@ public final class DetectingMixerDriver: MixerDriver {
 
     public func capabilities(for identity: MixerIdentity) -> MixerCapabilities {
         if let driver = chosen.withLock({ $0?.driver }) { return driver.capabilities(for: identity) }
-        return MixerFamily.reading(model: identity.model).makeDriver(endpoint: MixerEndpoint(host: host), timeout: timeout)
+        return MixerFamily.reading(model: identity.model).makeDriver(endpoint: endpoint(port: MixerEndpoint.defaultPort), timeout: timeout)
             .capabilities(for: identity)
     }
 

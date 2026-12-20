@@ -165,12 +165,23 @@ public final class MixerSession {
     private var linkedMixerIsUSBMixer: Bool {
         // The check off (the App Store build): the linked Mixer is the USB one, as before #1018.
         guard checksUSBMixer() else { return true }
-        if let pickedUSBMixer, let identity = link.identity, link.host == pickedUSBMixer.host,
-           identity.networkName == pickedUSBMixer.identity.networkName, identity.model == pickedUSBMixer.identity.model,
-           Self.sameNetwork(pickedUSBMixer.interface?.name, link.interfaceName) {
-            return true
+        if let pickedUSBMixer, let identity = link.identity, link.host == pickedUSBMixer.host {
+            let samePick = identity.networkName == pickedUSBMixer.identity.networkName
+                && identity.model == pickedUSBMixer.identity.model
+                && Self.linkVouches(for: pickedUSBMixer, linkedOn: link.interfaceName)
+            // A pick made on a network decides alone (#92): when the Link can't vouch for it, "only one answered" mustn't
+            // offer the gain, since another desk at this address may have missed the scan.
+            if samePick || pickedUSBMixer.interface != nil { return samePick }
         }
         return usbMixerCheck == .onlyOne
+    }
+
+    /// A Mixer picked on a network is the linked one only when the Link is held to that same network (#92). A Link that
+    /// reports none (an address typed, or a network the connection couldn't be held to) may be on another desk at the
+    /// same address, so it can't vouch for the pick. A pick from the old one-network scan names no network.
+    private static func linkVouches(for picked: FoundMixer, linkedOn linkedInterface: String?) -> Bool {
+        guard let pickedInterface = picked.interface?.name else { return true }
+        return pickedInterface == linkedInterface
     }
 
     /// Two networks are the same unless both are known and differ (#92): an unbound Link may be on either.
@@ -338,7 +349,10 @@ public final class MixerSession {
         // Found by name on one of the networks (#92): linked on that network. The first found, wired first.
         let mixer = searched.found.first { $0.identity.networkName == networkName }
         let found = mixer?.host ?? templateAddress
-        guard found != address || link.identity == nil, !found.isEmpty else { return }
+        // At the same address too when it was found on another network than the Link's (#92): unbound, that address may
+        // reach another desk.
+        let otherNetwork = mixer.map { $0.interface != nil && $0.interface?.name != link.interfaceName } ?? false
+        guard found != address || link.identity == nil || otherNetwork, !found.isEmpty else { return }
         if let mixer { use(mixer) } else { address = found }
         await link.connect(to: found, interfaceName: interfaceName(for: found), usbChannelCount: usbChannelCount)
     }

@@ -46,9 +46,11 @@ public final class MixerLinkController {
     public var host: String? { identity != nil ? connectedHost : nil }
     @ObservationIgnored private var connectedHost: String?
 
-    /// The network interface the Link was asked to use ("en2"), while it is up; nil when it wasn't given one (#92).
-    public var interfaceName: String? { identity != nil ? connectedInterfaceName : nil }
-    @ObservationIgnored private var connectedInterfaceName: String?
+    /// The network interface the Link's connection is held to ("en2"), while it is up (#92): nil when it wasn't given
+    /// one, or when the system doesn't list it and the connection went unbound. Never a network the connection isn't on.
+    public var interfaceName: String? { identity != nil ? binding?.interfaceName : nil }
+    @ObservationIgnored private var binding: LinkBinding?
+    @ObservationIgnored private let listsInterface: @Sendable (String) -> Bool
 
     @ObservationIgnored private var driver: (any MixerDriver)?
     @ObservationIgnored private let timeout: Duration
@@ -65,11 +67,15 @@ public final class MixerLinkController {
         // How long connecting waits before trying a busy port again (#655).
         retryDelay: Duration = .milliseconds(50),
         // X-Air or X32: whichever answers at the address (#199).
-        makeDriver: @escaping @Sendable (MixerEndpoint, Duration) -> any MixerDriver = { DetectingMixerDriver(endpoint: $0, timeout: $1) }
+        makeDriver: @escaping @Sendable (MixerEndpoint, Duration) -> any MixerDriver = { DetectingMixerDriver(endpoint: $0, timeout: $1) },
+        // Whether the system lists an interface by name (#92); nil asks the system. A test passes its own. Last, so a
+        // trailing closure is still `makeDriver`.
+        listsInterface: (@Sendable (String) -> Bool)? = nil
     ) {
         self.timeout = timeout
         self.renewEvery = renewEvery
         self.retryDelay = retryDelay
+        self.listsInterface = listsInterface ?? { LinkInterfaces.shared.interface(named: $0) != nil }
         self.makeDriver = makeDriver
     }
 
@@ -92,11 +98,22 @@ public final class MixerLinkController {
             status = .down(.invalidAddress(address))
             return
         }
-        endpoint.interfaceName = interfaceName
         status = .connecting(host: endpoint.host)
         connectedHost = endpoint.host
-        connectedInterfaceName = interfaceName
         sources = []
+        if interfaceName != nil {
+            // The connection is held to that network by name (#92), so the system's list of interfaces is needed first.
+            await LinkInterfaces.shared.firstPath()
+            // A newer connect owns the Link now.
+            guard connect == connects else { return }
+        }
+        // Only a network the system lists; otherwise unbound, and reported as none. Each connection the driver builds
+        // records what it's held to in the binding, at connect and on every rebuild.
+        let binding = LinkBinding()
+        endpoint.interfaceName = interfaceName.flatMap { listsInterface($0) ? $0 : nil }
+        binding.record(endpoint.interfaceName)
+        endpoint.binding = binding
+        self.binding = binding
         let driver = makeDriver(endpoint, timeout)
         do throws(MixerLinkProblem) {
             var attempts = 1
