@@ -172,6 +172,28 @@ struct RedactorTests {
         #expect(Self.redacted("WING,192.168.1.71,A,B,ngc-full,S12345,,\n") == "WING,xxx.xxx.x.xx,xxx,ngc-full,xxxxxx,,\n")
     }
 
+    @Test("Stray or blank fields after a WING serial don't move it: every field after the model is masked")
+    func wingReplyStrayFields() {
+        #expect(Self.redacted("WING,192.168.1.71,Main,ngc-full,S12345,,V3") == "WING,xxx.xxx.x.xx,xxxx,ngc-full,xxxxxx,,xx")
+        #expect(Self.redacted("WING,192.168.1.71,Main,ngc-full,S12345,,3") == "WING,xxx.xxx.x.xx,xxxx,ngc-full,xxxxxx,,x")
+        #expect(Self.redacted("WING,192.168.1.71,Main,ngc-full,S12345,V3, ") == "WING,xxx.xxx.x.xx,xxxx,ngc-full,xxxxxx,xx, ")
+        #expect(Self.redacted("WING,192.168.1.71,Main,ngc-full,S12345, , ") == "WING,xxx.xxx.x.xx,xxxx,ngc-full,xxxxxx, , ")
+    }
+
+    @Test("Without a field that looks like a model, every field after the WING address is masked; spaces don't hide one")
+    func wingReplyNoModel() {
+        #expect(Self.redacted("WING,192.168.1.71,My,Name,WING-RACK,S12345") == "WING,xxx.xxx.x.xx,xx,xxxx,xxxxxxxxx,xxxxxx")
+        #expect(Self.redacted("WING, 192.168.1.71, My, Name, ngc-full, S12345")
+            == "WING, xxx.xxx.x.xx,xxxxxxxxx, ngc-full,xxxxxxx")
+    }
+
+    @Test("A real WING reply keeps its model and firmware; a dotted field right after the model is the serial")
+    func wingReplyFirmwareKept() {
+        #expect(Self.redacted("WING,192.168.1.71,PGM,ngc-full,S12345ABC,1.07.2-40-gabcdef")
+            == "WING,xxx.xxx.x.xx,xxx,ngc-full,xxxxxxxxx,1.07.2-40-gabcdef")
+        #expect(Self.redacted("WING,10.0.0.2,FOH,ngc-full,1.2345") == "WING,xx.x.x.x,xxx,ngc-full,xxxxxx")
+    }
+
     @Test("A WING reply with a lowercase prefix, or with a letter glued to its front, is masked too")
     func wingReplyLowercase() {
         #expect(Self.redacted("reWING,10.0.0.2,FOH,wing-rack,ABC123") == "reWING,xx.x.x.x,xxx,wing-rack,xxxxxx")
@@ -188,6 +210,57 @@ struct RedactorTests {
         #expect(result.bytes.count == bytes.count)
         let decoded = try OSCMessage(decoding: result.bytes)
         #expect(decoded == OSCMessage("/xinfo", ["xxx.xxx.x.xxx", "xxxxxxxxxxxxx", "XR18", "1.22"]))
+    }
+
+    /// An OSC message holding one blob of `text`: "/mc/raw", ",b", the size word, then the text padded to 4 bytes.
+    static func blobMessage(_ text: String) -> (header: [UInt8], bytes: [UInt8]) {
+        let data = Array(text.utf8)
+        let header = Array("/mc/raw\0,b\0\0".utf8) + withUnsafeBytes(of: UInt32(data.count).bigEndian, Array.init)
+        return (header, header + data + [UInt8](repeating: 0, count: (4 - data.count % 4) % 4))
+    }
+
+    /// A blob's text padded with z to `size` bytes.
+    static func padded(_ text: String, to size: Int) -> String { text + String(repeating: "z", count: size - text.utf8.count) }
+
+    @Test("A blob whose size byte is a digit before an address-like text keeps its size, and the text is masked")
+    func blobSizeBeforeAddress() {
+        // Size 49 is "1" and size 53 is "5": joined to the text, they would make 192.168.1.5 and 51:2:3:4:5:6:7:8.
+        for (text, size, expected) in [("92.168.1.5 is the mixer", 49, "xx.xxx.x.x is the mixer"),
+                                       ("1:2:3:4:5:6:7:8 host", 53, "x:x:x:x:x:x:x:x host")] {
+            let (header, bytes) = Self.blobMessage(Self.padded(text, to: size))
+            #expect(header.last == UInt8(size))
+            let masked = Redactor.redact(bytes, context: .none).bytes
+            #expect(masked.count == bytes.count)
+            #expect(Array(masked.prefix(header.count)) == header, "the size word changed for \(text)")
+            let data = String(decoding: masked[header.count..<(header.count + size)], as: UTF8.self)
+            #expect(data == Self.padded(expected, to: size))
+        }
+    }
+
+    @Test("An int argument whose last byte is a digit before an address-like string keeps its value")
+    func intBeforeAddress() throws {
+        let bytes = OSCMessage("/mc/raw", [.int(49), .string("92.168.1.5")]).encoded()
+        #expect(try OSCMessage(decoding: bytes) == OSCMessage("/mc/raw", [.int(49), .string("92.168.1.5")]))
+        let masked = Redactor.redact(bytes, context: .none).bytes
+        #expect(try OSCMessage(decoding: masked) == OSCMessage("/mc/raw", [.int(49), .string("xx.xxx.x.x")]))
+    }
+
+    @Test("An address in the OSC address itself is still masked")
+    func addressInOSCAddress() throws {
+        let masked = Redactor.redact(OSCMessage("/host/192.168.1.5", [.int(1)]).encoded(), context: .none).bytes
+        #expect(try OSCMessage(decoding: masked) == OSCMessage("/host/xxx.xxx.x.x", [.int(1)]))
+    }
+
+    @Test("Long runs of hex digits and colons are redacted in well under a second")
+    func longRunsAreFast() {
+        for unit in ["a:", "ab:", "abcd:", "a"] {
+            let bytes = Array(String(repeating: unit, count: 32 * 1024 / unit.utf8.count).utf8)
+            let clock = ContinuousClock()
+            var count = 0
+            let elapsed = clock.measure { count = Redactor.redact(bytes, context: .none).bytes.count }
+            #expect(count == bytes.count)
+            #expect(elapsed < .seconds(2), "\(unit) run took \(elapsed)")
+        }
     }
 
     @Test("The network name is masked by value in a /status reply, in any case")

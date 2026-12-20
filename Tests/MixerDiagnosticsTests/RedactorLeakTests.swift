@@ -111,14 +111,18 @@ struct RedactorLeakTests {
             let serial = "S" + (0..<Int.random(in: 5...10, using: &rng)).map { _ in
                 String(Int.random(in: 0..<36, using: &rng), radix: 36).uppercased()
             }.joined()
-            let model = ["ngc-full", "wing-rack", "wing-compact"].randomElement(using: &rng)!
+            // An uppercase model doesn't look like one, so every field after the address is masked.
+            let model = ["ngc-full", "wing-rack", "wing-compact", "WING-RACK"].randomElement(using: &rng)!
             let digit = { (rng: inout SeededGenerator) in String(Int.random(in: 0...9, using: &rng)) }
-            // A dotted version, none, an empty field, a V in front, no dot, or a version then an empty field.
+            // A dotted version, none, an empty field, a V in front, no dot, or a version then an empty field; stray
+            // empty or blank fields before or after the firmware.
             let firmware = [",3.\(digit(&rng)).\(digit(&rng))", "", ",", ",V3.\(digit(&rng))", ",\(digit(&rng))",
-                            ",3.\(digit(&rng)),"].randomElement(using: &rng)!
+                            ",3.\(digit(&rng)),", ",,V3", ",,3", ",V3, ", ", , "].randomElement(using: &rng)!
             let wing = upper ? "WING," : "wing,"
-            let before = prefix + ["", "\n", " ", "= ", "reply: "].randomElement(using: &rng)! + wing + ipv4(&rng) + ","
-            let beforeSerial = before + name + "," + model + ","
+            // Fields joined by a comma, or by a comma and a space.
+            let separator = Bool.random(using: &rng) ? "," : ", "
+            let before = prefix + ["", "\n", " ", "= ", "reply: "].randomElement(using: &rng)! + wing + ipv4(&rng) + separator
+            let beforeSerial = before + name + separator + model + separator
             return Case(text: beforeSerial + serial + firmware + "\n" + suffix(&rng), secrets: [
                 secret(name, after: before, everyByte: true), secret(serial, after: beforeSerial, everyByte: true),
             ])
