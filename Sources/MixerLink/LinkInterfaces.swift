@@ -40,19 +40,52 @@ final class LinkInterfaces: @unchecked Sendable {
     }
 }
 
+/// The network a Link's connection is actually held to (#92), recorded each time a connection is built: at connect and
+/// on every rebuild. Nil while it's unbound, so the Link never reports a network its connection isn't on.
+final class LinkBinding: Sendable {
+    /// Finds an interface the system lists by name.
+    let lookup: @Sendable (String) -> NWInterface?
+    private let bound = Mutex<String?>(nil)
+
+    init(lookup: @escaping @Sendable (String) -> NWInterface? = { LinkInterfaces.shared.interface(named: $0) }) {
+        self.lookup = lookup
+    }
+
+    /// The interface the last connection built is held to; nil when it's unbound.
+    var interfaceName: String? { bound.withLock { $0 } }
+
+    func record(_ interfaceName: String?) {
+        bound.withLock { $0 = interfaceName }
+    }
+}
+
 extension MixerEndpoint {
     /// The same Mixer on another of its ports, on the same network (the WING's OSC port, a detection probe).
     public func on(port: UInt16) -> MixerEndpoint {
-        MixerEndpoint(host: host, port: port, interfaceName: interfaceName)
+        var endpoint = self
+        endpoint.port = port
+        return endpoint
     }
 
     /// UDP for a connection to this endpoint, held to its interface when the system lists it (#92): a Mixer found on
     /// USB Ethernet is reached there, even with Wi-Fi on the same range. With no interface, or one the system no longer
-    /// lists (unplugged since), the connection is unbound, as for a typed address, rather than failing.
-    func udpParameters(lookup: (String) -> NWInterface? = { LinkInterfaces.shared.interface(named: $0) }) -> NWParameters {
+    /// lists (unplugged since), the connection is unbound, as for a typed address, rather than failing. Either way it's
+    /// recorded in `binding`. `lookup` defaults to the binding's, else the system's list.
+    func udpParameters(lookup: ((String) -> NWInterface?)? = nil) -> NWParameters {
+        let find: (String) -> NWInterface?
+        if let lookup {
+            find = lookup
+        } else if let own = binding?.lookup {
+            find = own
+        } else {
+            find = { LinkInterfaces.shared.interface(named: $0) }
+        }
         let parameters = NWParameters.udp
-        if let interfaceName, let interface = lookup(interfaceName) {
+        if let interfaceName, let interface = find(interfaceName) {
             parameters.requiredInterface = interface
+            binding?.record(interface.name)
+        } else {
+            binding?.record(nil)
         }
         return parameters
     }

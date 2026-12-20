@@ -167,10 +167,18 @@ public final class MixerSession {
         guard checksUSBMixer() else { return true }
         if let pickedUSBMixer, let identity = link.identity, link.host == pickedUSBMixer.host,
            identity.networkName == pickedUSBMixer.identity.networkName, identity.model == pickedUSBMixer.identity.model,
-           Self.sameNetwork(pickedUSBMixer.interface?.name, link.interfaceName) {
+           Self.linkVouches(for: pickedUSBMixer, linkedOn: link.interfaceName) {
             return true
         }
         return usbMixerCheck == .onlyOne
+    }
+
+    /// A Mixer picked on a network is the linked one only when the Link is held to that same network (#92). A Link that
+    /// reports none (an address typed, or a network the connection couldn't be held to) may be on another desk at the
+    /// same address, so it can't vouch for the pick. A pick from the old one-network scan names no network.
+    private static func linkVouches(for picked: FoundMixer, linkedOn linkedInterface: String?) -> Bool {
+        guard let pickedInterface = picked.interface?.name else { return true }
+        return pickedInterface == linkedInterface
     }
 
     /// Two networks are the same unless both are known and differ (#92): an unbound Link may be on either.

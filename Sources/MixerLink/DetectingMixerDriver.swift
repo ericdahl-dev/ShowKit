@@ -20,8 +20,8 @@ public final class DetectingMixerDriver: MixerDriver {
     }
 
     private let host: String
-    /// The network the Mixer was found on (#92), kept for every port asked.
-    private let interfaceName: String?
+    /// The Mixer's endpoint, with the network it was found on (#92), kept for every port asked.
+    private let base: MixerEndpoint
     private let candidates: [Candidate]
     private let timeout: Duration
     private let makeDriver: @Sendable (MixerFamily, MixerEndpoint, Duration) -> any MixerDriver
@@ -30,12 +30,18 @@ public final class DetectingMixerDriver: MixerDriver {
 
     /// `makeDriver` builds a family's driver for an endpoint; a test passes its own to count them. `interfaceName` is
     /// the network the Mixer was found on, if it was (#92).
-    public init(
+    public convenience init(
         host: String, interfaceName: String? = nil, candidates: [Candidate], timeout: Duration = .seconds(1.5),
         makeDriver: @escaping @Sendable (MixerFamily, MixerEndpoint, Duration) -> any MixerDriver = { $0.makeDriver(endpoint: $1, timeout: $2) }
     ) {
-        self.host = host
-        self.interfaceName = interfaceName
+        self.init(base: MixerEndpoint(host: host, interfaceName: interfaceName), candidates: candidates, timeout: timeout,
+                  makeDriver: makeDriver)
+    }
+
+    init(base: MixerEndpoint, candidates: [Candidate], timeout: Duration,
+         makeDriver: @escaping @Sendable (MixerFamily, MixerEndpoint, Duration) -> any MixerDriver) {
+        host = base.host
+        self.base = base
         self.candidates = candidates
         self.timeout = timeout
         self.makeDriver = makeDriver
@@ -53,13 +59,12 @@ public final class DetectingMixerDriver: MixerDriver {
         endpoint: MixerEndpoint, timeout: Duration = .seconds(1.5),
         makeDriver: @escaping @Sendable (MixerFamily, MixerEndpoint, Duration) -> any MixerDriver = { $0.makeDriver(endpoint: $1, timeout: $2) }
     ) {
-        self.init(host: endpoint.host, interfaceName: endpoint.interfaceName, candidates: Self.candidates(for: endpoint),
-                  timeout: timeout, makeDriver: makeDriver)
+        self.init(base: endpoint, candidates: Self.candidates(for: endpoint), timeout: timeout, makeDriver: makeDriver)
     }
 
     /// The Mixer's endpoint on `port`, on the network it was found on.
     private func endpoint(port: UInt16) -> MixerEndpoint {
-        MixerEndpoint(host: host, port: port, interfaceName: interfaceName)
+        base.on(port: port)
     }
 
     /// Every family on its own port, the endpoint's first. A port no family listens on was typed on purpose (a mixer

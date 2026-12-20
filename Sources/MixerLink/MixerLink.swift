@@ -10,6 +10,8 @@ public struct MixerEndpoint: Equatable, Sendable {
     /// it (#92). Nil for an address typed or remembered: the Link then goes wherever the system routes the address, as
     /// it always has.
     public var interfaceName: String?
+    /// Where each connection to this endpoint records the network it's actually held to (#92), for the Link to report.
+    var binding: LinkBinding?
 
     /// The port an address typed without one is asked on first: the first family's. Detection asks the others too.
     public static var defaultPort: UInt16 { MixerFamily.allCases[0].probe.port }
@@ -18,6 +20,11 @@ public struct MixerEndpoint: Equatable, Sendable {
         self.host = host
         self.port = port
         self.interfaceName = interfaceName
+    }
+
+    /// The same host, port and network; where connections record their network doesn't count.
+    public static func == (lhs: MixerEndpoint, rhs: MixerEndpoint) -> Bool {
+        lhs.host == rhs.host && lhs.port == rhs.port && lhs.interfaceName == rhs.interfaceName
     }
 }
 
