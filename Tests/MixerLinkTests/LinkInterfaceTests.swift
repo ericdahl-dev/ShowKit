@@ -187,6 +187,26 @@ struct LinkInterfaceTests {
         }
     }
 
+    @Test("The WING's knock doesn't record its network: the Link reports what its OSC connection is held to")
+    func wingKnockDoesNotRecord() async throws {
+        let loopback = try #require(await Self.loopbackInterface(), "no loopback interface from NWPathMonitor")
+        let wing = try await FakeWing(.init(answersOSC: false))
+        // The adapter is out when the OSC connection is built: it's unbound, and records none.
+        let lookup = Switchable(nil)
+        let binding = LinkBinding(lookup: { lookup.find($0) })
+        var endpoint = MixerEndpoint(host: "127.0.0.1", port: wing.port, interfaceName: "lo0")
+        endpoint.binding = binding
+        let driver = WingDriver(endpoint: endpoint, oscPort: wing.oscPort, timeout: Loopback.replyTimeout)
+        #expect(binding.interfaceName == nil)
+
+        // Plugged back in: the next knock (the WING's renewal identifies again) may be held to it, but the OSC
+        // connection the reads go over is still unbound.
+        lookup.set(loopback)
+        _ = try await driver.identify()
+
+        #expect(binding.interfaceName == nil, "the knock's own connection mustn't speak for the OSC connection")
+    }
+
     /// A lookup a test switches: finds `interface` by its name, or nothing once it's gone.
     final class Switchable: Sendable {
         private let current: Mutex<NWInterface?>
