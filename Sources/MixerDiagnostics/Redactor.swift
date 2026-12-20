@@ -6,8 +6,10 @@ import Foundation
 // Every match is masked at the same length and nothing is re-encoded, so OSC padding, blob sizes and length prefixes
 // stay valid: in text, each digit or hex digit of an address becomes `x` (dots, colons and dashes stay); a known
 // address in binary becomes zero bytes; a network name, a serial or a denied value becomes all `x`. Every match is found
-// on the original bytes first, then all are masked at once, so one pattern can't hide another (an IPv6 address with an
-// IPv4 tail is one match, not a broken half of each).
+// before any is masked, then all are masked at once, so one pattern can't hide another (an IPv6 address with an IPv4
+// tail is one match, not a broken half of each). Known addresses are found on the bytes as they are; the text patterns
+// read a copy with the OSC structure (type tags, number arguments, padding, blob sizes, bundle framing) set to NUL, so a
+// text match never takes a structure byte, and OSC that decodes before masking decodes after.
 //
 // The patterns lean toward masking: a four-part firmware version such as 2.1.0.12 looks like an IPv4 address and is
 // masked, a documented false positive. What they can't see: an address written in another form, such as an X32 node
