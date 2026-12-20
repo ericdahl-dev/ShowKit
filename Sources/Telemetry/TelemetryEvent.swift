@@ -11,7 +11,7 @@ public enum TelemetryEvent: Equatable, Sendable {
     case showDeleted
     case driveConnected
     case driveLost
-    case mixerLinkConnected(mixerFamily: String)
+    case mixerLinkConnected(mixerFamily: String, mixerModel: TelemetryMixerModel, firmware: TelemetryFirmware)
     case trialStarted
     case proBought
 
@@ -43,7 +43,7 @@ public enum TelemetryEvent: Equatable, Sendable {
                 "seconds": .int(seconds), "channel_count": .int(channelCount), "dropouts": .int(dropouts),
                 "cause": .string(cause.rawValue),
             ]
-        case let .mixerLinkConnected(mixerFamily):
+        case let .mixerLinkConnected(mixerFamily, _, _):
             return ["mixer_family": .string(mixerFamily)]
         case .appOpened, .showCreated, .showDeleted, .driveConnected, .driveLost, .trialStarted, .proBought:
             return [:]

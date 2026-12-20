@@ -95,7 +95,10 @@ public final class MixerSession {
             // A new Link is checked again before anything moves its gain (#1018).
             self?.connections += 1
             self?.usbMixerCheck = .checking
-            self?.sendEvent(.mixerLinkConnected(mixerFamily: String(describing: MixerFamily.reading(model: identity.model))))
+            // Only the model and firmware, each through its allowlist (#97); never the network name, serial or address.
+            self?.sendEvent(.mixerLinkConnected(
+                mixerFamily: String(describing: MixerFamily.reading(model: identity.model)),
+                mixerModel: TelemetryMixerModel(reported: identity.model), firmware: TelemetryFirmware(reported: identity.firmware)))
         }
     }
 
