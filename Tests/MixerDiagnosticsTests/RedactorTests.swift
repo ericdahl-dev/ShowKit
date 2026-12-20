@@ -83,12 +83,14 @@ struct RedactorTests {
 
     @Test("Six colons without a double colon, or a group of five hex digits, are not IPv6")
     func ipv6NotMatched() {
-        for text in ["1:2:3:4:5:6:7", "a:::b", "::"] {
+        for text in ["1:2:3:4:5:6:7", "::"] {
             #expect(Self.kinds(text).allSatisfy { $0 != .ipv6Text }, "\(text)")
         }
         // A five-digit group can't start an address, but its last four digits can: the retry that finds an address
         // after a label ending in a hex letter (deadfe80::1) masks 2345::1 too, leaning toward masking.
         #expect(Self.redacted("12345::1") == "1xxxx::x")
+        // Likewise a `::` after a label's colon starts an address, so the b of a:::b is masked.
+        #expect(Self.redacted("a:::b") == "a:::x")
     }
 
     @Test("A full or compressed IPv6 address after a label ending in a hex character is masked")
@@ -96,6 +98,7 @@ struct RedactorTests {
         #expect(Self.redacted("ipv6:2001:db8:85a3:0:0:8a2e:370:7334") == "ipv6:xxxx:xxx:xxxx:x:x:xxxx:xxx:xxxx")
         #expect(Self.redacted("ipv6:2001:db8:85a3:1::8a2e:370:7334") == "ipv6:xxxx:xxx:xxxx:x::xxxx:xxx:xxxx")
         #expect(Self.redacted("deadfe80::1") == "deadxxxx::x")
+        #expect(Self.redacted("ip:::ffff:10.0.0.1") == "ip:::xxxx:xx.x.x.x")
         #expect(Self.kinds("ipv6:2001:db8:85a3:0:0:8a2e:370:7334") == [.ipv6Text])
     }
 
@@ -115,7 +118,9 @@ struct RedactorTests {
         #expect(Self.redacted("ID AC00:11:22:33:44:55") == "ID ACxx:xx:xx:xx:xx:xx")
         #expect(Self.redacted("mac=00-1a-2b-3c-4d-5e") == "mac=xx-xx-xx-xx-xx-xx")
         #expect(Self.kinds("MAC:00:11:22:33:44:55") == [.macText])
-        for text in ["12:34:56", "LCL:3", "MAC:00:11:22:33:44"] {
+        // A pair touching a letter is the address's first pair when only five follow.
+        #expect(Self.redacted("xaa:bb:cc:dd:ee:ff") == "xxx:xx:xx:xx:xx:xx")
+        for text in ["12:34:56", "LCL:3", "MAC:00:11:22:33"] {
             #expect(Self.redacted(text) == text, "\(text)")
         }
     }
@@ -154,8 +159,9 @@ struct RedactorTests {
         #expect(Self.redacted("WING,10.0.0.2,A,B,C,wing-rack,S9\n") == "WING,xx.x.x.x,xxxxx,wing-rack,xx\n")
     }
 
-    @Test("A WING reply with a lowercase prefix is masked too")
+    @Test("A WING reply with a lowercase prefix, or with a letter glued to its front, is masked too")
     func wingReplyLowercase() {
+        #expect(Self.redacted("reWING,10.0.0.2,FOH,wing-rack,ABC123") == "reWING,xx.x.x.x,xxx,wing-rack,xxxxxx")
         #expect(Self.redacted("wing,10.0.0.2,FOH,wing-rack,ABC123,3.0.5") == "wing,xx.x.x.x,xxx,wing-rack,xxxxxx,3.0.5")
     }
 
