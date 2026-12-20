@@ -66,15 +66,15 @@ public final class MixerLinkController {
         renewEvery: Duration = .seconds(5),
         // How long connecting waits before trying a busy port again (#655).
         retryDelay: Duration = .milliseconds(50),
-        // Whether the system lists an interface by name (#92); a test passes its own.
-        listsInterface: @escaping @Sendable (String) -> Bool = { LinkInterfaces.shared.interface(named: $0) != nil },
+        // Whether the system lists an interface by name (#92); nil asks the system. A test passes its own.
+        listsInterface: (@Sendable (String) -> Bool)? = nil,
         // X-Air or X32: whichever answers at the address (#199).
         makeDriver: @escaping @Sendable (MixerEndpoint, Duration) -> any MixerDriver = { DetectingMixerDriver(endpoint: $0, timeout: $1) }
     ) {
         self.timeout = timeout
         self.renewEvery = renewEvery
         self.retryDelay = retryDelay
-        self.listsInterface = listsInterface
+        self.listsInterface = listsInterface ?? { LinkInterfaces.shared.interface(named: $0) != nil }
         self.makeDriver = makeDriver
     }
 
