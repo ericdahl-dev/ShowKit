@@ -19,13 +19,15 @@ struct LinkInterfaceTests {
         #expect(parameters.requiredInterface?.name == name)
     }
 
-    @Test("An endpoint on lo0 requires lo0")
-    func endpointInterfaceRequiresIt() async {
-        await LinkInterfaces.shared.firstPath(timeout: .seconds(2))
+    @Test("An endpoint on lo0 requires lo0, when the lookup finds it")
+    func endpointInterfaceRequiresIt() async throws {
+        // The system-wide path monitor doesn't list lo0 (on the CI Mac it listed only en0), so lo0 comes from a monitor
+        // asked for loopback, and is handed to the lookup.
+        let loopback = try #require(await Self.loopbackInterface(), "no loopback interface from NWPathMonitor")
 
-        let parameters = MixerEndpoint(host: "127.0.0.1", interfaceName: "lo0").udpParameters()
+        let parameters = MixerEndpoint(host: "127.0.0.1", interfaceName: "lo0").udpParameters { $0 == loopback.name ? loopback : nil }
 
-        #expect(parameters.requiredInterface?.name == "lo0", "listed: \(LinkInterfaces.shared.names)")
+        #expect(parameters.requiredInterface?.name == "lo0")
     }
 
     @Test("An interface the system no longer lists (unplugged) leaves the Link unbound rather than failing it")
@@ -63,7 +65,7 @@ struct LinkInterfaceTests {
         #expect(endpoints.allSatisfy { $0.interfaceName == "en2" }, "\(endpoints)")
     }
 
-    @Test("A Link told the Mixer's network reaches it there, and says which network it's on")
+    @Test("A Link told a network still links, and says which network it was told (lo0 isn't listed, so here unbound)")
     @MainActor
     func linkOnLoopbackStillLinks() async throws {
         let mixer = try await FakeXAirMixer()
@@ -74,6 +76,30 @@ struct LinkInterfaceTests {
 
         #expect(await eventually(30) { link.identity?.networkName == "FOH-XR18" }, "\(link.status)")
         #expect(link.interfaceName == "lo0")
+    }
+
+    /// lo0, from a path monitor asked for loopback; nil if none comes within two seconds.
+    static func loopbackInterface() async -> NWInterface? {
+        await withCheckedContinuation { continuation in
+            let answered = Answered()
+            let monitor = NWPathMonitor(requiredInterfaceType: .loopback)
+            let queue = DispatchQueue(label: "LinkInterfaceTests.loopback")
+            monitor.pathUpdateHandler = { path in
+                if answered.first() { continuation.resume(returning: path.availableInterfaces.first { $0.type == .loopback }) }
+                monitor.cancel()
+            }
+            monitor.start(queue: queue)
+            queue.asyncAfter(deadline: .now() + 2) {
+                if answered.first() { continuation.resume(returning: nil) }
+                monitor.cancel()
+            }
+        }
+    }
+
+    final class Answered: Sendable {
+        private let done = Mutex(false)
+        /// True the first time only.
+        func first() -> Bool { done.withLock { defer { $0 = true }; return !$0 } }
     }
 
     final class Seen: Sendable {
