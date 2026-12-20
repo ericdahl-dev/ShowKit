@@ -221,6 +221,29 @@ struct RawDecodersTests {
         ])]))
     }
 
+    @Test("Masking keeps OSC decodable when a blob size or an int's last byte is a digit before address-like text")
+    func maskingKeepsFraming() throws {
+        let blob = { (text: String, size: Int) -> [UInt8] in
+            let data = Array((text + String(repeating: "z", count: size - text.utf8.count)).utf8)
+            return Self.padded("/mc/raw") + Self.padded(",b") + Self.be32(UInt32(size)) + data + [UInt8](repeating: 0, count: (4 - size % 4) % 4)
+        }
+        let base64 = { (text: String, size: Int) in Data((text + String(repeating: "z", count: size - text.utf8.count)).utf8).base64EncodedString() }
+        let cases: [(bytes: [UInt8], expected: [DecodedOSCArgument])] = [
+            // Size 49 is "1", and size 53 is "5".
+            (blob("92.168.1.5 is the mixer", 49), [DecodedOSCArgument(type: "b", value: base64("xx.xxx.x.x is the mixer", 49))]),
+            (blob("1:2:3:4:5:6:7:8 host", 53), [DecodedOSCArgument(type: "b", value: base64("x:x:x:x:x:x:x:x host", 53))]),
+            (Self.padded("/mc/raw") + Self.padded(",is") + Self.be32(49) + Self.padded("92.168.1.5"),
+             [DecodedOSCArgument(type: "i", value: "49"), DecodedOSCArgument(type: "s", value: "xx.xxx.x.x")]),
+            (Self.bundle([blob("92.168.1.5 is the mixer", 49)]),
+             [DecodedOSCArgument(type: "b", value: base64("xx.xxx.x.x is the mixer", 49))]),
+        ]
+        for (bytes, expected) in cases {
+            #expect(try RawOSCDecoder.decode(bytes).count == 1)
+            let masked = Redactor.redact(bytes, context: .none).bytes
+            #expect(try RawOSCDecoder.decode(masked) == [DecodedOSCMessage(address: "/mc/raw", arguments: expected)])
+        }
+    }
+
     @Test("A dropped capture has no decoded view")
     func droppedHasNoView() {
         let raw = Redactor.capture(OSCMessage("/-prefs/name", ["home"]).encoded(), context: .none, decodeAs: .osc)
@@ -263,18 +286,24 @@ struct RawDecodersTests {
         }
     }
 
-    @Test("10,000 random and mutated inputs never crash a decoder or the redactor")
+    @Test("10,000 random and mutated inputs never crash a decoder or the redactor, and OSC still decodes after masking")
     func fuzz() throws {
         var generator = SplitMix64(state: 0x5EED_0071)
         var blob = Self.padded("/f") + Self.padded(",ibsfhdTF") + Self.be32(1) + Self.be32(4) + [1, 2, 3, 4]
         blob += Self.padded("str") + Self.be32(0) + Self.be64(5) + Self.be64(6)
+        // An int of 49 ("1") and a blob of size 49, each before address-like text.
+        var addressAfterDigit: [UInt8] = Self.padded("/mc") + Self.padded(",isb") + Self.be32(49) + Self.padded("92.168.1.5")
+        addressAfterDigit += Self.be32(49) + Array("92.168.1.5 and 1:2:3:4:5:6:7:8 are the mixer's addresses, fine".prefix(49).utf8)
+        addressAfterDigit += [0, 0, 0]
         let seeds: [[UInt8]] = [
             Self.simple, blob, Self.bundle([Self.simple, Self.bundle([blob])]),
             Self.padded("node") + Self.padded(",s") + Self.padded("/ch/01/config \"A\" 1 RD 1"),
             Array("WING,192.168.1.71,PGM,ngc-full,S1,3.0\nSETD^i.0.mix^0.5\nOK devinfo version \"V4\"\n".utf8),
             [0xB0, 0x63, 0x40, 0xB0, 0x62, 0x00, 0xB0, 0x06, 0x7F, 0xF0, 0x01, 0xF7],
+            addressAfterDigit,
         ]
         let context = RedactionContext(knownAddresses: [[192, 168, 1, 71]], networkNames: ["PGM"])
+        var broken: [[UInt8]] = []
         for round in 0..<10_000 {
             var bytes: [UInt8]
             if round % 2 == 0 {
@@ -296,6 +325,27 @@ struct RawDecodersTests {
             let raw = Redactor.capture(bytes, context: context, limit: 64, decodeAs: .osc)
             #expect(raw.bytes.count == raw.length)
             _ = try JSONEncoder().encode(raw)
+            // OSC that decodes before masking decodes after, with the same argument types, numbers and blob sizes.
+            // Known addresses are left out: zeroing one inside a string would end the string early.
+            if let before = try? RawOSCDecoder.decode(bytes) {
+                let masked = Redactor.redact(bytes, context: RedactionContext(networkNames: ["PGM"])).bytes
+                let after = try? RawOSCDecoder.decode(masked)
+                if after.map(Self.shape) != Self.shape(before) { broken.append(bytes) }
+            }
+        }
+        #expect(broken.isEmpty, "\(broken.count) inputs no longer decode the same after masking, first: \(broken.prefix(3))")
+    }
+
+    /// What masking must not change in decoded OSC: each argument's type, the value of a number, and a blob's size.
+    static func shape(_ messages: [DecodedOSCMessage]) -> [[String]] {
+        messages.map { message in
+            message.arguments.map { argument in
+                switch argument.type {
+                case "i", "f", "h", "t", "d": "\(argument.type)=\(argument.value ?? "")"
+                case "b": "b=\(Data(base64Encoded: argument.value ?? "")?.count ?? -1)"
+                default: argument.type
+                }
+            }
         }
     }
 }
