@@ -200,6 +200,18 @@ struct SimSceneUSBRoutingTests {
         #expect(USBSendRouting.xAir(.standard(lastTwo: .inputs)).changes(from: routing)?.channels.map(\.usbChannel) == [5, 6])
     }
 
+    @Test("XR18: every USB Channel carries its own input at the PRE tap, which reads as before the fader and not following the mute")
+    func xAirPreTap() async throws {
+        let mixer = try await FakeXAirMixer(SimScene.xAir("xr18-usb-pre-tap"))
+        let routing = try await USBRoutingControlTests.xAir(mixer).usbRouting()
+        let channels = routing.channels
+        #expect(channels.count == 18)
+        #expect(channels.allSatisfy { $0.tap == USBTapPoint(isAfterFader: false, followsMute: false) })
+        #expect(channels.prefix(16).map(\.source) == (1...16).map { .channel($0) })
+        // PRE and the factory AIN tap both read as (false, false); this pins the scene as different from AIN.
+        #expect(USBSendRouting.xAir(.standard(lastTwo: .inputs)).changes(from: routing)?.channels.map(\.usbChannel) == Array(1...18))
+    }
+
     @Test("X32: USB 25-32 carry nothing (card block on User Out 25-32, every one OFF)")
     func x32UpperEmpty() async throws {
         let mixer = try await FakeXAirMixer(SimScene.x32("x32-usb-upper-empty"))
