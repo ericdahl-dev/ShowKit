@@ -9,7 +9,10 @@ import Foundation
 // before any is masked, then all are masked at once, so one pattern can't hide another (an IPv6 address with an IPv4
 // tail is one match, not a broken half of each). Known addresses are found on the bytes as they are; the text patterns
 // read a copy with the OSC structure (type tags, number arguments, padding, blob sizes, bundle framing) set to NUL, so a
-// text match never takes a structure byte, and OSC that decodes before masking decodes after.
+// text match never takes a structure byte, and OSC that decodes before masking decodes after. That holds only for bytes
+// that read as OSC to their end; anything else is all text. Number arguments are left as they are, a trade-off that keeps
+// their values intact: type tags that misdescribe their bytes (`,ii` followed by text, or an int that isn't there) can
+// make text read as a number, and an address in it is then not masked.
 //
 // The patterns lean toward masking: a four-part firmware version such as 2.1.0.12 looks like an IPv4 address and is
 // masked, a documented false positive. What they can't see: an address written in another form, such as an X32 node
@@ -229,22 +232,31 @@ public enum Redactor {
     /// last hex digits with it (`ipv6:` becomes `ipvx:`). An address is at most 45 characters, so only spans that short
     /// are tried.
     private static func ipv6Ranges(_ bytes: [UInt8], start: Int, end: Int) -> [Range<Int>] {
-        if isIPv6(Array(bytes[start..<end])) { return [start..<end] }
+        if isIPv6(bytes, start..<end) { return [start..<end] }
         guard end - start > 2 else { return [] }
         var ends = [end]
         for index in stride(from: end - 1, to: start, by: -1) where bytes[index] == colon && isHex(bytes[index - 1]) {
             ends.append(index)
         }
         var ranges: [Range<Int>] = []
-        // `ends` is descending, and the candidates ascend, so the first end within 45 bytes only moves forward: each
-        // candidate tries at most the ends within reach, and a long run takes linear time.
-        var firstInReach = 0
+        // `ends` is descending and the candidates ascend, so as the candidate moves right, ends that were out of reach
+        // come within 45 bytes: the first end in reach (the longest span) moves toward the front of `ends`, never back.
+        // Each candidate tries only the ends between it and 45 bytes past it, so a long run takes linear time.
+        var firstInReach = ends.count
+        // The colons before each offset in the run, so a span with more than 8 colons (too many for an address) or
+        // fewer than 2 is passed over without being read.
+        var colonsBefore = [0]
+        colonsBefore.reserveCapacity(end - start + 1)
+        for index in start..<end { colonsBefore.append(colonsBefore[colonsBefore.count - 1] + (bytes[index] == colon ? 1 : 0)) }
         for candidate in start..<end where isStart(bytes, candidate, run: start..<end) {
-            while firstInReach < ends.count, ends[firstInReach] - candidate > 45 { firstInReach += 1 }
+            while firstInReach > 0, ends[firstInReach - 1] - candidate <= 45 { firstInReach -= 1 }
             // The longest address from this start; a shorter one from it lies inside.
             for candidateEnd in ends[firstInReach...] {
                 guard candidateEnd > candidate else { break }
-                if isIPv6(Array(bytes[candidate..<candidateEnd])) {
+                let colons = colonsBefore[candidateEnd - start] - colonsBefore[candidate - start]
+                if colons > 8 { continue }
+                if colons < 2 { break }
+                if isIPv6(bytes, candidate..<candidateEnd) {
                     if let last = ranges.last, last.upperBound >= candidate {
                         ranges[ranges.count - 1] = last.lowerBound..<max(last.upperBound, candidateEnd)
                     } else {
@@ -272,30 +284,85 @@ public enum Redactor {
         return groupEnd - index <= 4 && groupEnd < run.upperBound && bytes[groupEnd] == colon
     }
 
-    static func isIPv6(_ run: [UInt8]) -> Bool {
+    static func isIPv6(_ run: [UInt8]) -> Bool { isIPv6(run, 0..<run.count) }
+
+    /// Whether `bytes[range]` is an IPv6 address, read in place: no copy and no string, since the search tries many spans.
+    static func isIPv6(_ bytes: [UInt8], _ range: Range<Int>) -> Bool {
         // At most 45 characters (eight groups with an IPv4 tail) and 8 colons (`1:2:3:4:5:6:7::`).
-        guard run.count <= 45, run.contains(where: isHex) else { return false }
+        guard range.count <= 45 else { return false }
         var colons = 0
-        for byte in run where byte == colon { colons += 1 }
-        guard (2...8).contains(colons) else { return false }
-        let text = String(decoding: run, as: UTF8.self)
-        let halves = text.components(separatedBy: "::")
-        guard halves.count <= 2 else { return false }
+        var hasHex = false
+        // Where the first `::` starts, read left to right; a second one makes three halves.
+        var doubleColon: Int?
+        var index = range.lowerBound
+        while index < range.upperBound {
+            let byte = bytes[index]
+            if byte == colon {
+                colons += 1
+                if index + 1 < range.upperBound, bytes[index + 1] == colon {
+                    guard doubleColon == nil else { return false }
+                    doubleColon = index
+                    colons += 1
+                    index += 2
+                    continue
+                }
+            } else if isHex(byte) {
+                hasHex = true
+            }
+            index += 1
+        }
+        guard hasHex, (2...8).contains(colons) else { return false }
+        let halves = doubleColon.map { [range.lowerBound..<$0, ($0 + 2)..<range.upperBound] } ?? [range]
         var groups = 0
         for (halfIndex, half) in halves.enumerated() where !half.isEmpty {
-            let parts = half.split(separator: ":", omittingEmptySubsequences: false)
-            for (partIndex, part) in parts.enumerated() {
-                let isLast = halfIndex == halves.count - 1 && partIndex == parts.count - 1
-                if part.contains(".") {
-                    guard isLast, ipv4End(Array(part.utf8), from: 0) == part.utf8.count else { return false }
+            var partStart = half.lowerBound
+            var partEnd = half.lowerBound
+            while partEnd <= half.upperBound {
+                guard partEnd == half.upperBound || bytes[partEnd] == colon else {
+                    partEnd += 1
+                    continue
+                }
+                let part = partStart..<partEnd
+                let isLast = halfIndex == halves.count - 1 && partEnd == half.upperBound
+                var hasDot = false
+                var allHex = true
+                for partIndex in part {
+                    if bytes[partIndex] == dot { hasDot = true } else if !isHex(bytes[partIndex]) { allHex = false }
+                }
+                if hasDot {
+                    guard isLast, isIPv4(bytes, part) else { return false }
                     groups += 2
                 } else {
-                    guard (1...4).contains(part.utf8.count), part.utf8.allSatisfy(isHex) else { return false }
+                    guard (1...4).contains(part.count), allHex else { return false }
                     groups += 1
                 }
+                partStart = partEnd + 1
+                partEnd += 1
             }
         }
         return halves.count == 2 ? groups <= 7 : groups == 8
+    }
+
+    /// Whether `bytes[range]` is exactly four groups of 1 to 3 digits, each at most 255, joined by dots.
+    private static func isIPv4(_ bytes: [UInt8], _ range: Range<Int>) -> Bool {
+        var groups = 0
+        var digits = 0
+        var value = 0
+        for index in range {
+            let byte = bytes[index]
+            if byte == dot {
+                guard digits > 0 else { return false }
+                groups += 1
+                digits = 0
+                value = 0
+            } else {
+                guard isDigit(byte), digits < 3 else { return false }
+                value = value * 10 + Int(byte - 0x30)
+                digits += 1
+                guard value <= 255 else { return false }
+            }
+        }
+        return digits > 0 && groups == 3
     }
 
     /// MAC addresses: in each run of hex digits joined by one separator (`:` or `-`), each stretch of six or more
@@ -363,11 +430,12 @@ public enum Redactor {
     /// glued to its front, leaning toward masking: so `wing,` inside an ordinary word, as in `Showing, 3 items, ok`, masks
     /// the fields after it too, on purpose). The address is the IPv4 pattern's; the reply ends at a line end, a NUL or
     /// the end of the bytes. When in doubt, a field is masked:
-    /// - Empty or blank fields at the end are left out, then the right-most field that looks like a model (`ngc-full`,
-    ///   spaces around it allowed) anchors the reply. Everything between the address and the model is the name, commas
+    /// - Empty or blank fields at the end are left out, then the right-most field that is a known model code (`ngc-full`,
+    ///   `wing-rack`, `wing-compact` or `wing-bk`, in any case, spaces around it allowed) anchors the reply. A name or a
+    ///   serial merely shaped like one (`stage-left`, `s-12345`) isn't taken for it. Everything between the address and the model is the name, commas
     ///   and all, masked whole. Every field after the model is masked as the serial, except a last field that looks
     ///   like a dotted version and isn't the first after the model: the firmware stays.
-    /// - Without a field that looks like a model, everything after the address is masked, commas and all.
+    /// - Without a known model, everything after the address is masked, commas and all.
     static func wingIdentityMatches(_ bytes: [UInt8]) -> [Redaction] {
         let prefix = Array("wing,".utf8)
         let lowered = bytes.map(lowercased)
@@ -391,7 +459,7 @@ public enum Redactor {
                 start = replyEnd
                 continue
             }
-            guard let model = rest.lastIndex(where: { looksLikeModel(trimmed(bytes[$0])) }) else {
+            guard let model = rest.lastIndex(where: { isWingModel(trimmed(bytes[$0])) }) else {
                 // No model to tell the name from the serial: all of it, commas and all, since the name may hold commas.
                 let all = first.lowerBound..<last.upperBound
                 if !all.isEmpty { matches.append(Redaction(offset: all.lowerBound, length: all.count, kind: .serial)) }
@@ -421,11 +489,13 @@ public enum Redactor {
         return field[first...last]
     }
 
-    /// Whether a field looks like a WING model such as `ngc-full` or `wing-rack`: a lowercase letter first, then
-    /// lowercase letters, digits and at least one dash.
-    private static func looksLikeModel(_ field: ArraySlice<UInt8>) -> Bool {
-        guard let first = field.first, (0x61...0x7a).contains(first), field.contains(UInt8(ascii: "-")) else { return false }
-        return field.allSatisfy { (0x61...0x7a).contains($0) || isDigit($0) || $0 == UInt8(ascii: "-") }
+    /// The WING model codes a `WING?` reply names, as `MixerFamily` in MixerLink lists them.
+    private static let wingModels = ["ngc-full", "wing-rack", "wing-compact", "wing-bk"].map { Array($0.utf8) }
+
+    /// Whether a field is a known WING model code, in any case.
+    private static func isWingModel(_ field: ArraySlice<UInt8>) -> Bool {
+        let lowered = field.map(lowercased)
+        return wingModels.contains(lowered)
     }
 
     /// Whether a field looks like a firmware version: a digit first, and at least one dot.
@@ -525,39 +595,41 @@ public enum Redactor {
     /// The bytes of OSC that hold its structure rather than text, which the text patterns must not read as part of an
     /// address: a message's type-tag string, the NULs and padding after its address and string arguments, the bytes of
     /// its number arguments (`i f h t d`), a blob's size and padding, and a bundle's header, time tag and element sizes.
-    /// Read as `RawOSCDecoder` reads OSC (any address up to a NUL, bundles nested to depth 2), so whatever decodes before
-    /// masking decodes after. Reading stops at the first thing that doesn't fit, such as an unknown type tag or a size
-    /// past the end; what follows is read as text, which leans toward masking. The address itself is text: an address
-    /// in it is masked like any other, and that keeps it readable.
+    /// Only when the whole packet reads as OSC to its end, as `RawOSCDecoder` reads it (bundles nested to depth 2), with
+    /// every padding byte a NUL and every type tag one the decoder knows: then whatever decodes before masking decodes
+    /// after. Anything else, such as `OK\0192.168.1.5` or a MIDI message before text, has no structure, and the text
+    /// patterns read all of it. The address itself is always text: an address in it is masked like any other, and that
+    /// keeps it readable.
     static func oscStructureRanges(_ bytes: [UInt8]) -> [Range<Int>] {
         var ranges: [Range<Int>] = []
-        oscStructure(bytes, in: 0..<bytes.count, depth: 0, into: &ranges)
-        return ranges
+        return oscStructure(bytes, in: 0..<bytes.count, depth: 0, into: &ranges) ? ranges : []
     }
 
-    private static func oscStructure(_ bytes: [UInt8], in range: Range<Int>, depth: Int, into ranges: inout [Range<Int>]) {
+    /// Adds the structure of the OSC element in `range` to `ranges`; false when the element isn't OSC to its end.
+    private static func oscStructure(_ bytes: [UInt8], in range: Range<Int>, depth: Int, into ranges: inout [Range<Int>]) -> Bool {
         let bundleHeader = Array("#bundle".utf8) + [0]
         if bytes[range].starts(with: bundleHeader) {
-            guard depth < 2, range.count >= 16 else { return }
+            guard depth < 2, range.count >= 16 else { return false }
             ranges.append(range.lowerBound..<(range.lowerBound + 16))
             var index = range.lowerBound + 16
-            while index + 4 <= range.upperBound {
+            while index < range.upperBound {
+                guard range.upperBound - index >= 4 else { return false }
                 let size = Int(Int32(bitPattern: word(bytes, at: index)))
-                guard size > 0, size <= range.upperBound - index - 4 else { return }
+                guard size > 0, size <= range.upperBound - index - 4 else { return false }
                 ranges.append(index..<(index + 4))
                 index += 4
-                oscStructure(bytes, in: index..<(index + size), depth: depth + 1, into: &ranges)
+                guard oscStructure(bytes, in: index..<(index + size), depth: depth + 1, into: &ranges) else { return false }
                 index += size
             }
-            return
+            return true
         }
         // The address: its NUL and padding.
-        guard let address = paddedString(bytes, from: range.lowerBound, in: range), address.nul > range.lowerBound else { return }
+        guard let address = paddedString(bytes, from: range.lowerBound, in: range), address.nul > range.lowerBound else { return false }
         ranges.append(address.nul..<address.end)
         var index = address.end
+        guard index < range.upperBound else { return true }
         // The type-tag string, whole.
-        guard index < range.upperBound, bytes[index] == UInt8(ascii: ","),
-              let tags = paddedString(bytes, from: index, in: range) else { return }
+        guard bytes[index] == UInt8(ascii: ","), let tags = paddedString(bytes, from: index, in: range) else { return false }
         ranges.append(index..<tags.end)
         let tagBytes = bytes[(index + 1)..<tags.nul]
         index = tags.end
@@ -565,38 +637,39 @@ public enum Redactor {
             switch tag {
             case UInt8(ascii: "i"), UInt8(ascii: "f"), UInt8(ascii: "h"), UInt8(ascii: "t"), UInt8(ascii: "d"):
                 let size = tag == UInt8(ascii: "i") || tag == UInt8(ascii: "f") ? 4 : 8
-                guard size <= range.upperBound - index else { return }
+                guard size <= range.upperBound - index else { return false }
                 ranges.append(index..<(index + size))
                 index += size
             case UInt8(ascii: "s"), UInt8(ascii: "S"):
-                guard let string = paddedString(bytes, from: index, in: range) else { return }
+                guard index < range.upperBound, let string = paddedString(bytes, from: index, in: range) else { return false }
                 ranges.append(string.nul..<string.end)
                 index = string.end
             case UInt8(ascii: "b"):
-                guard 4 <= range.upperBound - index else { return }
+                guard 4 <= range.upperBound - index else { return false }
                 let size = Int(Int32(bitPattern: word(bytes, at: index)))
-                guard size >= 0, size <= range.upperBound - index - 4 else { return }
+                guard size >= 0, size <= range.upperBound - index - 4 else { return false }
                 ranges.append(index..<(index + 4))
                 let dataEnd = index + 4 + size
                 let end = dataEnd + (4 - size % 4) % 4
-                guard end <= range.upperBound else { return }
+                guard end <= range.upperBound, bytes[dataEnd..<end].allSatisfy({ $0 == 0 }) else { return false }
                 ranges.append(dataEnd..<end)
                 index = end
             case UInt8(ascii: "T"), UInt8(ascii: "F"), UInt8(ascii: "N"), UInt8(ascii: "I"):
                 continue
             default:
-                return
+                return false
             }
         }
+        return index == range.upperBound
     }
 
     /// An OSC string starting at `start`: where its NUL is, and where it ends after its padding to a multiple of 4 from
-    /// the element's start. Nil when it has no NUL, or its padding runs past the end. The padding may hold anything, as
-    /// `RawOSCDecoder` allows.
+    /// the element's start. Nil when it has no NUL, its padding runs past the end, or a padding byte isn't a NUL.
     private static func paddedString(_ bytes: [UInt8], from start: Int, in range: Range<Int>) -> (nul: Int, end: Int)? {
         guard start < range.upperBound, let nul = bytes[start..<range.upperBound].firstIndex(of: 0) else { return nil }
         let end = range.lowerBound + (nul - range.lowerBound + 4) / 4 * 4
-        return end <= range.upperBound ? (nul, end) : nil
+        guard end <= range.upperBound, bytes[nul..<end].allSatisfy({ $0 == 0 }) else { return nil }
+        return (nul, end)
     }
 
     /// The big-endian 32-bit word at `index`.
