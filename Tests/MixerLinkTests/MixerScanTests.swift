@@ -75,5 +75,71 @@ struct MixerScanTests {
     func defaultProbes() {
         #expect(MixerScanner.defaultPorts == MixerFamily.probes.map(\.port))
     }
+
+    // MARK: Every network, each on its own interface (#92)
+
+    /// A network on lo0, named and labeled as a test chooses, asking `hosts`.
+    static func loopback(_ label: String = "Loopback", kind: NetworkInterface.Kind = .other, name: String = "lo0",
+                         hosts: [String] = ["127.0.0.1"]) -> ScanNetwork {
+        ScanNetwork(interface: NetworkInterface(name: name, kind: kind, address: "127.0.0.1", netmask: "255.0.0.0", label: label),
+                    range: ScanRange(hosts: hosts))
+    }
+
+    static let foh = MixerIdentity(networkName: "FOH-XR18", model: "XR18", firmware: "1.22")
+
+    @Test("A scan bound to an interface (lo0) still finds the mixer there, and says which network found it")
+    func boundToLoopbackStillFinds() async throws {
+        let mixer = try await FakeXAirMixer()
+        let network = Self.loopback()
+        let found = await MixerScanner.scan(ScanPlan(networks: [network]), ports: [mixer.port], timeout: Loopback.mixedTimeout)
+        #expect(found == [FoundMixer(host: "127.0.0.1", identity: Self.foh, interface: network.interface)])
+        #expect(found.first?.interface?.name == "lo0")
+        #expect(found.first?.id == "lo0/127.0.0.1")
+        #expect(mixer.queries == ["/xinfo"])
+    }
+
+    @Test("A network whose interface is gone is skipped, never asked unbound on another network")
+    func unknownInterfaceIsNotScannedUnbound() async throws {
+        let mixer = try await FakeXAirMixer()
+        let found = await MixerScanner.scan(ScanPlan(networks: [Self.loopback(name: "nosuch9")]), ports: [mixer.port],
+                                            timeout: .milliseconds(300))
+        #expect(found.isEmpty)
+        #expect(mixer.queries.isEmpty)
+    }
+
+    @Test("One mixer answering on two networks is two rows, one per network, wired first; nothing merges them (#89)")
+    func sameMixerOnTwoNetworksIsTwoRows() async throws {
+        let mixer = try await FakeXAirMixer()
+        let wired = Self.loopback("USB Ethernet", kind: .wiredEthernet), wifi = Self.loopback("Wi-Fi", kind: .wifi)
+        let found = await MixerScanner.scan(ScanPlan(networks: [wired, wifi]), ports: [mixer.port], timeout: Loopback.mixedTimeout)
+        #expect(found == [FoundMixer(host: "127.0.0.1", identity: Self.foh, interface: wired.interface),
+                          FoundMixer(host: "127.0.0.1", identity: Self.foh, interface: wifi.interface)])
+    }
+
+    @Test("Two networks are searched at the same time: about as long as one, not twice as long")
+    func twoInterfacesScanConcurrently() async throws {
+        var silent = FakeXAirMixer.State()
+        silent.answers = false
+        let mixer = try await FakeXAirMixer(silent)
+        // About a second of pacing each (2 ms an address), so asking them one after the other would show.
+        let hosts = (1...250).map { "127.0.0.\($0)" } + (1...250).map { "127.0.1.\($0)" }
+        let timeout = Duration.milliseconds(500)
+
+        var started = ContinuousClock.now
+        _ = await MixerScanner.scan(ScanPlan(networks: [Self.loopback(hosts: hosts)]), ports: [mixer.port], timeout: timeout)
+        let one = ContinuousClock.now - started
+
+        started = ContinuousClock.now
+        _ = await MixerScanner.scan(ScanPlan(networks: [Self.loopback("A", hosts: hosts), Self.loopback("B", hosts: hosts)]),
+                                    ports: [mixer.port], timeout: timeout)
+        let two = ContinuousClock.now - started
+        #expect(two < one * 1.4, "one network took \(one), two took \(two)")
+    }
+
+    @Test("A row's id is its network and address; the old scan(hosts:) has no network")
+    func foundMixerID() {
+        #expect(FoundMixer(host: "10.0.0.20", identity: Self.foh).id == "/10.0.0.20")
+        #expect(FoundMixer(host: "10.0.0.20", identity: Self.foh, interface: Self.loopback(name: "en2").interface).id == "en2/10.0.0.20")
+    }
 }
 #endif
