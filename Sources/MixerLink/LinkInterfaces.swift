@@ -70,8 +70,9 @@ extension MixerEndpoint {
     /// UDP for a connection to this endpoint, held to its interface when the system lists it (#92): a Mixer found on
     /// USB Ethernet is reached there, even with Wi-Fi on the same range. With no interface, or one the system no longer
     /// lists (unplugged since), the connection is unbound, as for a typed address, rather than failing. Either way it's
-    /// recorded in `binding`. `lookup` defaults to the binding's, else the system's list.
-    func udpParameters(lookup: ((String) -> NWInterface?)? = nil) -> NWParameters {
+    /// recorded in `binding`, unless `records` is false: a short-lived connection beside the Link's own (the WING's
+    /// knock) mustn't speak for it. `lookup` defaults to the binding's, else the system's list.
+    func udpParameters(lookup: ((String) -> NWInterface?)? = nil, records: Bool = true) -> NWParameters {
         let find: (String) -> NWInterface?
         if let lookup {
             find = lookup
@@ -81,12 +82,12 @@ extension MixerEndpoint {
             find = { LinkInterfaces.shared.interface(named: $0) }
         }
         let parameters = NWParameters.udp
+        var held: String?
         if let interfaceName, let interface = find(interfaceName) {
             parameters.requiredInterface = interface
-            binding?.record(interface.name)
-        } else {
-            binding?.record(nil)
+            held = interface.name
         }
+        if records { binding?.record(held) }
         return parameters
     }
 }

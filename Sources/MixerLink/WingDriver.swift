@@ -171,7 +171,9 @@ public final class WingDriver: MixerDriver {
 enum TextRequest {
     static func ask(_ request: [UInt8], at endpoint: MixerEndpoint, timeout: Duration) async throws(MixerLinkProblem) -> [UInt8] {
         guard let port = NWEndpoint.Port(rawValue: endpoint.port) else { throw .invalidAddress(endpoint.host) }
-        let connection = NWConnection(host: NWEndpoint.Host(endpoint.host), port: port, using: endpoint.udpParameters())
+        // Held to the endpoint's network, but recording nothing (#92): the Link reports the network of the connection its
+        // reads go over, never this short-lived one's.
+        let connection = NWConnection(host: NWEndpoint.Host(endpoint.host), port: port, using: endpoint.udpParameters(records: false))
         defer { connection.cancel() }
         let waiting = Mutex<CheckedContinuation<[UInt8]?, Never>?>(nil)
         let finish: @Sendable ([UInt8]?) -> Void = { reply in
