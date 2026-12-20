@@ -9,7 +9,7 @@ import Foundation
 // on the original bytes first, then all are masked at once, so one pattern can't hide another (an IPv6 address with an
 // IPv4 tail is one match, not a broken half of each).
 //
-// The patterns lean towards masking: a four-part firmware version such as 2.1.0.12 looks like an IPv4 address and is
+// The patterns lean toward masking: a four-part firmware version such as 2.1.0.12 looks like an IPv4 address and is
 // masked, a documented false positive. What they can't see: an address written in another form, such as an X32 node
 // reply's space-separated `192 168 1 62`. The parameter dump never reads `-prefs`, where those live, and the denylist
 // drops them should one come back anyway.
@@ -59,7 +59,7 @@ public enum Redactor {
         matches += macMatches(bytes)
         matches += wingIdentityMatches(bytes)
         matches += uiDeniedValueMatches(bytes)
-        matches += networkNameMatches(bytes, names: context.networkNames)
+        matches += networkNameMatches(bytes, names: context.networkNames, skipping: oscFramingRanges(bytes))
         matches += binaryMatches(bytes, addresses: context.knownAddresses)
 
         var output = bytes
@@ -72,12 +72,17 @@ public enum Redactor {
     }
 
     /// Redacted bytes for the report: dropped whole when the address (given, or read from the front of an OSC message)
-    /// is on the privacy denylist; otherwise masked, then cut to `limit` bytes. Masking comes before the cut, so an
-    /// address the cut runs through is already masked.
+    /// is on the privacy denylist, or when the bytes start like an OSC address (with `/`) whose end can't be found;
+    /// otherwise masked, then cut to `limit` bytes. Masking comes before the cut, so an address the cut runs through is
+    /// already masked.
+    ///
+    /// Pass whole lines or whole messages, never a partial read from a TCP stream: the patterns and the denylist see
+    /// only the bytes they're given, so a Soundcraft Ui `SETS^settings.wifi.pass` read apart from its `^hunter2` line
+    /// end would keep the value.
     public static func capture(_ bytes: [UInt8], address: String? = nil, context: RedactionContext, limit: Int = .max) -> RawBytes {
         let deniedAddress = address.map { PrivacyDenylist.isDenied($0) } ?? false
         let deniedMessage = oscAddress(at: bytes).map { PrivacyDenylist.isDenied(oscAddress: $0) } ?? false
-        if deniedAddress || deniedMessage {
+        if deniedAddress || deniedMessage || slashAddressIsDeniedOrUnreadable(bytes) {
             return RawBytes(base64: "", length: 0, originalLength: bytes.count, droppedForPrivacy: true)
         }
         let (masked, redactions) = redact(bytes, context: context)
@@ -102,8 +107,9 @@ public enum Redactor {
     private static func masked(_ byte: UInt8, kind: RedactionKind) -> UInt8 {
         switch kind {
         case .ipv4Text, .ipv6Text, .macText: isHex(byte) ? x : byte
-        case .networkName, .serial, .deniedValue: x
         case .knownAddressBinary: 0
+        // A network name, a serial, a denied value, and any kind this build doesn't know: every byte.
+        default: x
         }
     }
 
@@ -181,7 +187,8 @@ public enum Redactor {
 
     /// IPv6 addresses: each run of hex digits, colons and dots, with a lone colon or dot trimmed from either end, that is
     /// an address with `::` or exactly eight groups, optionally ending in an IPv4 address. A `%zone` after it and the
-    /// brackets of `[fe80::1]:80` are left as they are.
+    /// brackets of `[fe80::1]:80` are left as they are. When the whole run isn't an address, a label may be glued to its
+    /// front (`ipv6:2001:db8:…`, `deadfe80::1`), so the longest address ending where the run ends is masked instead.
     static func ipv6Matches(_ bytes: [UInt8]) -> [Redaction] {
         var matches: [Redaction] = []
         var index = 0
@@ -197,12 +204,34 @@ public enum Redactor {
             if start + 1 < end, bytes[start] == colon, bytes[start + 1] != colon { start += 1 }
             while end > start, bytes[end - 1] == dot { end -= 1 }
             if end - 1 > start, bytes[end - 1] == colon, bytes[end - 2] != colon { end -= 1 }
-            let run = Array(bytes[start..<end])
-            if isIPv6(run) {
-                matches.append(Redaction(offset: start, length: end - start, kind: .ipv6Text))
+            if let found = ipv6Start(bytes, start: start, end: end) {
+                matches.append(Redaction(offset: found, length: end - found, kind: .ipv6Text))
             }
         }
         return matches
+    }
+
+    /// The longest IPv6 address within `start..<end` that ends at `end`: the whole run, or one starting just after an
+    /// interior colon, or up to 4 hex digits before a colon (a group whose front is a label's last letters), or at a `::`
+    /// just after a label's colon. An address is at most 45 characters, so only starts that near the end are tried.
+    private static func ipv6Start(_ bytes: [UInt8], start: Int, end: Int) -> Int? {
+        if isIPv6(Array(bytes[start..<end])) { return start }
+        guard end - start > 2 else { return nil }
+        for candidate in max(start + 1, end - 45)..<end where isHex(bytes[candidate]) || bytes[candidate] == colon {
+            if bytes[candidate] == colon {
+                // The `::` that starts an address, after a label's colon (`ip:::1`).
+                if candidate + 1 < end, bytes[candidate + 1] == colon, bytes[candidate - 1] == colon,
+                   isIPv6(Array(bytes[candidate..<end])) { return candidate }
+                continue
+            }
+            let afterColon = bytes[candidate - 1] == colon
+            var groupEnd = candidate
+            while groupEnd < end, isHex(bytes[groupEnd]) { groupEnd += 1 }
+            let insideGroup = !afterColon && groupEnd - candidate <= 4 && groupEnd < end && bytes[groupEnd] == colon
+            guard afterColon || insideGroup else { continue }
+            if isIPv6(Array(bytes[candidate..<end])) { return candidate }
+        }
+        return nil
     }
 
     static func isIPv6(_ run: [UInt8]) -> Bool {
@@ -227,51 +256,119 @@ public enum Redactor {
         return halves.count == 2 ? groups <= 7 : groups == 8
     }
 
-    /// Six pairs of hex digits joined by the same separator, `:` or `-`, with no hex digit or further pair touching.
+    /// MAC addresses: in each run of hex digits joined by one separator (`:` or `-`), each stretch of six or more
+    /// pairs of hex digits is masked whole. A label glued to the front is left out where it can be told apart: a first
+    /// pair touching a letter (`MAC:00:…`) is left out when six pairs follow it, and a first group longer than a pair
+    /// (`AC00:11:…`) gives its last two digits as the sixth pair when five pairs follow.
     static func macMatches(_ bytes: [UInt8]) -> [Redaction] {
         var matches: [Redaction] = []
-        let length = 17
-        var start = 0
-        while start + length <= bytes.count {
-            let separator = bytes[start + 2]
-            let isMAC = (separator == colon || separator == UInt8(ascii: "-")) && (0..<length).allSatisfy { offset in
-                offset % 3 == 2 ? bytes[start + offset] == separator : isHex(bytes[start + offset])
+        for separator in [colon, UInt8(ascii: "-")] {
+            var index = 0
+            while index < bytes.count {
+                guard isHex(bytes[index]) || bytes[index] == separator else {
+                    index += 1
+                    continue
+                }
+                var end = index
+                while end < bytes.count, isHex(bytes[end]) || bytes[end] == separator { end += 1 }
+                matches += macMatches(bytes, run: index..<end, separator: separator)
+                index = end
             }
-            let before = start > 0 ? bytes[start - 1] : 0
-            let after = start + length < bytes.count ? bytes[start + length] : 0
-            if isMAC, !isHex(before), !isHex(after), before != separator, after != separator {
-                matches.append(Redaction(offset: start, length: length, kind: .macText))
-                start += length
-            } else {
-                start += 1
+        }
+        return matches
+    }
+
+    /// The MAC addresses in one run of hex digits and `separator`s.
+    private static func macMatches(_ bytes: [UInt8], run: Range<Int>, separator: UInt8) -> [Redaction] {
+        var groups: [Range<Int>] = []
+        var groupStart = run.lowerBound
+        for index in run where bytes[index] == separator {
+            groups.append(groupStart..<index)
+            groupStart = index + 1
+        }
+        groups.append(groupStart..<run.upperBound)
+        let gluedToLabel = run.lowerBound > 0 && isAlphanumeric(bytes[run.lowerBound - 1])
+
+        var matches: [Redaction] = []
+        var first = 0
+        while first < groups.count {
+            let isPair = { (index: Int) in groups[index].count == 2 }
+            guard isPair(first) else {
+                first += 1
+                continue
             }
+            var last = first
+            while last + 1 < groups.count, isPair(last + 1) { last += 1 }
+            let pairs = last - first + 1
+            // A first pair touching a letter is a label's last letters (MAC:00:…) when six pairs follow it, and the
+            // address's first pair (xaa:bb:…) when only five do.
+            let skipsLabel = first == 0 && gluedToLabel && pairs >= 7
+            if pairs >= 6 {
+                let from = groups[skipsLabel ? 1 : first].lowerBound
+                matches.append(Redaction(offset: from, length: groups[last].upperBound - from, kind: .macText))
+            } else if pairs == 5, first == 1, groups[0].count > 2 {
+                let start = groups[0].upperBound - 2
+                matches.append(Redaction(offset: start, length: groups[last].upperBound - start, kind: .macText))
+            }
+            first = last + 1
         }
         return matches
     }
 
     // MARK: Replies and values
 
-    /// The WING identity reply, `WING,<ip>,<name>,<model>,<serial>,<fw>`: the name and the serial are masked whole (the
-    /// address is the IPv4 pattern's). A field ends at a comma, a line end, a NUL or the end of the bytes.
+    /// The WING identity reply, `WING,<ip>,<name>,<model>,<serial>,<fw>` (the prefix in any case, and even with a letter
+    /// glued to its front, leaning toward masking): the name and the
+    /// serial are masked whole (the address is the IPv4 pattern's). The reply ends at a line end, a NUL or the end of
+    /// the bytes. The name may hold commas, so the fields are counted from the right: the firmware last, when the last
+    /// field looks like a version (a digit first, and a dot), then the serial, then the model; the name is everything
+    /// between the address and the model, commas and all.
     static func wingIdentityMatches(_ bytes: [UInt8]) -> [Redaction] {
-        let prefix = Array("WING,".utf8)
+        let prefix = Array("wing,".utf8)
+        let lowered = bytes.map(lowercased)
         var matches: [Redaction] = []
         var start = 0
-        while let found = firstIndex(of: prefix, in: bytes, from: start) {
+        while let found = firstIndex(of: prefix, in: lowered, from: start) {
             start = found + prefix.count
-            if found > 0, isAlphanumeric(bytes[found - 1]) { continue }
+            var replyEnd = start
+            while replyEnd < bytes.count, !isLineEnd(bytes[replyEnd]) { replyEnd += 1 }
+            var fields: [Range<Int>] = []
             var fieldStart = start
-            for field in 1...4 {
-                var fieldEnd = fieldStart
-                while fieldEnd < bytes.count, ![UInt8(ascii: ","), 0, 10, 13].contains(bytes[fieldEnd]) { fieldEnd += 1 }
-                if fieldEnd > fieldStart, field == 2 || field == 4 {
-                    matches.append(Redaction(offset: fieldStart, length: fieldEnd - fieldStart, kind: field == 2 ? .networkName : .serial))
-                }
-                guard fieldEnd < bytes.count, bytes[fieldEnd] == UInt8(ascii: ",") else { break }
-                fieldStart = fieldEnd + 1
+            for index in start..<replyEnd where bytes[index] == UInt8(ascii: ",") {
+                fields.append(fieldStart..<index)
+                fieldStart = index + 1
             }
+            fields.append(fieldStart..<replyEnd)
+            let hasFirmware = fields.count >= 3 && looksLikeVersion(bytes[fields[fields.count - 1]])
+            // Name, model and serial: the fields after the address and before any firmware.
+            let middle = Array(fields[1..<(hasFirmware ? fields.count - 1 : fields.count)])
+            var name = middle.indices
+            if middle.count >= 3 {
+                if !middle[middle.count - 1].isEmpty {
+                    matches.append(Redaction(offset: middle[middle.count - 1].lowerBound, length: middle[middle.count - 1].count,
+                                             kind: .serial))
+                }
+                name = 0..<(middle.count - 2)
+            } else if middle.count == 2 {
+                // Two fields: which is missing can't be told, so both are masked.
+                if !middle[1].isEmpty {
+                    matches.append(Redaction(offset: middle[1].lowerBound, length: middle[1].count, kind: .serial))
+                }
+                name = 0..<1
+            }
+            if let first = name.first, let last = name.last {
+                let span = middle[first].lowerBound..<middle[last].upperBound
+                if !span.isEmpty { matches.append(Redaction(offset: span.lowerBound, length: span.count, kind: .networkName)) }
+            }
+            start = replyEnd
         }
         return matches
+    }
+
+    /// Whether a field looks like a firmware version: a digit first, and at least one dot.
+    private static func looksLikeVersion(_ field: ArraySlice<UInt8>) -> Bool {
+        guard let first = field.first, isDigit(first) else { return false }
+        return field.contains(dot)
     }
 
     /// Soundcraft Ui `SETD^key^value` and `SETS^key^value` lines whose key is on the denylist: the value, up to the line
@@ -299,8 +396,9 @@ public enum Redactor {
         return matches
     }
 
-    /// Each network name, wherever it appears, in any ASCII case.
-    static func networkNameMatches(_ bytes: [UInt8], names: [String]) -> [Redaction] {
+    /// Each network name, wherever it appears, in any ASCII case, except where it would overlap `skipped` (an OSC
+    /// message's address and type tags, which name no Mixer, and which masking would make unreadable).
+    static func networkNameMatches(_ bytes: [UInt8], names: [String], skipping skipped: [Range<Int>] = []) -> [Redaction] {
         var matches: [Redaction] = []
         for name in names {
             let pattern = Array(name.utf8).map(lowercased)
@@ -308,11 +406,62 @@ public enum Redactor {
             let lowered = bytes.map(lowercased)
             var start = 0
             while let found = firstIndex(of: pattern, in: lowered, from: start) {
-                matches.append(Redaction(offset: found, length: pattern.count, kind: .networkName))
-                start = found + pattern.count
+                let match = found..<(found + pattern.count)
+                if !skipped.contains(where: { $0.overlaps(match) }) {
+                    matches.append(Redaction(offset: found, length: pattern.count, kind: .networkName))
+                }
+                start = found + 1
             }
         }
         return matches
+    }
+
+    /// The parts of OSC bytes that frame the data rather than carry it: a message's address and type-tag string with
+    /// their padding, and a bundle's header, time tag and element sizes (with the framing of each element, nested to
+    /// depth 2). A message counts only with an address of printable ASCII without spaces and a type-tag string of
+    /// letters, each zero-padded, so a text line that merely holds a NUL is masked as usual. Empty when the bytes don't
+    /// read as OSC.
+    static func oscFramingRanges(_ bytes: [UInt8]) -> [Range<Int>] {
+        oscFramingRanges(bytes, in: 0..<bytes.count, depth: 0)
+    }
+
+    private static func oscFramingRanges(_ bytes: [UInt8], in range: Range<Int>, depth: Int) -> [Range<Int>] {
+        let bundleHeader = Array("#bundle".utf8) + [0]
+        if bytes[range].starts(with: bundleHeader) {
+            guard depth < 2, range.count >= 16 else { return [] }
+            var ranges = [range.lowerBound..<(range.lowerBound + 16)]
+            var index = range.lowerBound + 16
+            while index + 4 <= range.upperBound {
+                let size = bytes[index..<(index + 4)].reduce(0) { $0 << 8 | Int($1) }
+                ranges.append(index..<(index + 4))
+                index += 4
+                guard size >= 0, size <= range.upperBound - index else { break }
+                ranges += oscFramingRanges(bytes, in: index..<(index + size), depth: depth + 1)
+                index += size
+            }
+            return ranges
+        }
+        guard let first = range.first, bytes[first] != UInt8(ascii: "#"),
+              let addressEnd = paddedStringEnd(bytes, from: first, in: range, allowing: { (0x21...0x7e).contains($0) }),
+              addressEnd < range.upperBound, bytes[addressEnd] == UInt8(ascii: ","),
+              let tagsEnd = paddedStringEnd(bytes, from: addressEnd, in: range, allowing: { $0 == UInt8(ascii: ",") || isTypeTag($0) }) else { return [] }
+        return [first..<tagsEnd]
+    }
+
+    /// Where a zero-padded OSC string starting at `start` ends, past its NUL and its padding to a multiple of 4 from the
+    /// message start, or nil when it has no NUL, holds a byte `allowing` refuses, or its padding isn't zeros.
+    private static func paddedStringEnd(_ bytes: [UInt8], from start: Int, in range: Range<Int>,
+                                        allowing allowed: (UInt8) -> Bool) -> Int? {
+        guard start < range.upperBound, let nul = bytes[start..<range.upperBound].firstIndex(of: 0), nul > start,
+              bytes[start..<nul].allSatisfy(allowed) else { return nil }
+        let end = range.lowerBound + (nul - range.lowerBound + 4) / 4 * 4
+        guard end <= range.upperBound, bytes[nul..<end].allSatisfy({ $0 == 0 }) else { return nil }
+        return end
+    }
+
+    /// Whether a byte can be in an OSC type-tag string after its comma: a letter, or an array bracket.
+    private static func isTypeTag(_ byte: UInt8) -> Bool {
+        (0x41...0x5a).contains(byte) || (0x61...0x7a).contains(byte) || byte == UInt8(ascii: "[") || byte == UInt8(ascii: "]")
     }
 
     /// Each known address as binary: an IPv4 address in network and in little-endian byte order, an IPv6 address as
@@ -343,6 +492,19 @@ public enum Redactor {
         let address = bytes[..<end]
         guard address.allSatisfy({ (0x21...0x7e).contains($0) }), address.first != UInt8(ascii: "#") else { return nil }
         return String(decoding: address, as: UTF8.self)
+    }
+
+    /// The most bytes read for an OSC address that starts with `/`: 32 KiB, the largest OSC packet the raw decoders read.
+    static let maxOSCAddressBytes = 32 * 1024
+
+    /// Whether bytes that start with `/` hold a denied OSC address, read up to the first NUL within
+    /// `maxOSCAddressBytes` and decoded with invalid UTF-8 replaced, so an address that isn't ASCII, or is long, is
+    /// checked too. True as well when no NUL ends the address, since it can't be checked. False for bytes that don't
+    /// start with `/`.
+    static func slashAddressIsDeniedOrUnreadable(_ bytes: [UInt8]) -> Bool {
+        guard bytes.first == UInt8(ascii: "/") else { return false }
+        guard let end = bytes.prefix(maxOSCAddressBytes).firstIndex(of: 0) else { return true }
+        return PrivacyDenylist.isDenied(oscAddress: String(decoding: bytes[..<end], as: UTF8.self))
     }
 
     private static func firstIndex(of pattern: [UInt8], in bytes: [UInt8], from start: Int) -> Int? {

@@ -18,7 +18,8 @@ public struct RawBytes: Sendable, Equatable, Codable {
     /// The bytes were dropped whole, because their address is on the privacy denylist.
     public var droppedForPrivacy: Bool
 
-    public init(base64: String, length: Int, originalLength: Int, redactions: [Redaction] = [], droppedForPrivacy: Bool = false) {
+    /// Internal, so only `Redactor.capture` makes one; a report decodes them.
+    init(base64: String, length: Int, originalLength: Int, redactions: [Redaction] = [], droppedForPrivacy: Bool = false) {
         self.base64 = base64
         self.length = length
         self.originalLength = originalLength
@@ -46,23 +47,40 @@ public struct Redaction: Sendable, Equatable, Hashable, Codable {
     }
 }
 
-/// What a redaction masked. Raw values are part of the report.
-public enum RedactionKind: String, Sendable, Equatable, Hashable, Codable, CaseIterable {
+/// What a redaction masked. Raw values are part of the report. A string, not an enum, so a kind added in a later
+/// release never makes an older report decoder throw: an unknown kind decodes and encodes as it is. Encoded as a bare
+/// JSON string.
+public struct RedactionKind: RawRepresentable, Sendable, Hashable, Codable {
+    public let rawValue: String
+
+    public init(rawValue: String) {
+        self.rawValue = rawValue
+    }
+
+    public init(from decoder: any Decoder) throws {
+        rawValue = try decoder.singleValueContainer().decode(String.self)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
+
     /// An IPv4 address written as text: its digits became `x`.
-    case ipv4Text
+    public static let ipv4Text = RedactionKind(rawValue: "ipv4Text")
     /// An IPv6 address written as text: its hex digits became `x`.
-    case ipv6Text
+    public static let ipv6Text = RedactionKind(rawValue: "ipv6Text")
     /// A MAC address written as text: its hex digits became `x`.
-    case macText
+    public static let macText = RedactionKind(rawValue: "macText")
     /// A known address (the device's, the Mixer's, the netmask, the broadcast or the gateway) as binary: zero bytes.
-    case knownAddressBinary
+    public static let knownAddressBinary = RedactionKind(rawValue: "knownAddressBinary")
     /// The Mixer's network name, wherever it appeared: every byte became `x`.
-    case networkName
+    public static let networkName = RedactionKind(rawValue: "networkName")
     /// A serial number field, such as the WING identity reply's: every byte became `x`.
-    case serial
+    public static let serial = RedactionKind(rawValue: "serial")
     /// The value of a key on the privacy denylist inside a text line, such as a Soundcraft Ui `SETS^…wifi.ssid^` line:
     /// every byte became `x`.
-    case deniedValue
+    public static let deniedValue = RedactionKind(rawValue: "deniedValue")
 }
 
 /// Raw bytes received at a time, in milliseconds from the start of the step that received them.

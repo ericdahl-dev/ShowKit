@@ -18,8 +18,9 @@ public enum PrivacyDenylist {
     ]
 
     /// Pieces that make a Soundcraft Ui key part sensitive even inside a longer part, such as `wifiPassword`. Only
-    /// pieces that never occur in an audio parameter's name.
-    public static let uiSensitivePieces = ["ssid", "wifi", "wlan", "passw", "pwd"]
+    /// pieces that never occur in an audio parameter's name. `network` and `devicename` cover `settings.network` and
+    /// `misc.devicename`.
+    public static let uiSensitivePieces = ["ssid", "wifi", "wlan", "passw", "pwd", "network", "devicename"]
 
     /// Whether an OSC address is denied: anything under Behringer's `/-prefs`, any path with a sensitive segment, and
     /// WING `/cfg` network nodes. The leading slash is optional (X32 `/node` replies have none).
