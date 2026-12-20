@@ -65,7 +65,8 @@ let package = Package(
         .testTarget(name: "ShowsTests", dependencies: ["Shows", "TakeFile", "BroadcastWave", "Destinations"]),
         .testTarget(name: "AppearanceTests", dependencies: ["Appearance"]),
         .testTarget(name: "MetersTests", dependencies: ["Meters"]),
-        .testTarget(name: "MixerDiagnosticsTests", dependencies: ["MixerDiagnostics", "AudioIO"]),
+        // OSC only to check that redacted OSC bytes still decode.
+        .testTarget(name: "MixerDiagnosticsTests", dependencies: ["MixerDiagnostics", "AudioIO", "OSC"]),
         // macOS only: on Linux it builds empty.
         .testTarget(name: "MixerDiagnosticsLiveTests", dependencies: ["MixerDiagnosticsLive", "MixerDiagnostics", "CoreAudioIO", "MixerLink"]),
     ]
