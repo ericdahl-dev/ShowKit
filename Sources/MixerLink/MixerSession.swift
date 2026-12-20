@@ -39,10 +39,18 @@ public enum USBMixerCheck: Equatable, Sendable {
 public final class MixerSession {
     @ObservationIgnored private let link: MixerLinkController
     @ObservationIgnored private let store: UserDefaults
-    @ObservationIgnored private let network: () -> ScanRange?
-    @ObservationIgnored private let scan: @Sendable ([String]) async -> [FoundMixer]
+    @ObservationIgnored private let search: Search
     @ObservationIgnored private let checksUSBMixer: () -> Bool
 
+    /// How the session asks which Mixers answer: on one network, as before #92, or on every network in a plan.
+    private enum Search {
+        case oneNetwork(() -> ScanRange?, scan: @Sendable ([String]) async -> [FoundMixer])
+        case everyNetwork(@Sendable () async -> ScanPlan, scan: @Sendable (ScanPlan) async -> [FoundMixer])
+    }
+
+    /// Searches one network only (the one `network` gives), as before #92; `init(link:store:plan:scan:checksUSBMixer:)`
+    /// searches every network.
+    ///
     /// - Parameters:
     ///   - store: where the Mixer's address is remembered.
     ///   - network: the device's network, to look for a Template's Mixer by name; nil when there's none to scan.
@@ -50,16 +58,37 @@ public final class MixerSession {
     ///   - checksUSBMixer: whether the linked Mixer is checked as the one plugged in by USB (#1018), read live: the app
     ///     passes `USBMixerCheckAvailability` (Debug + TestFlight), which lives in Recording, above this module. Off,
     ///     the Link is as it was before #1018: no scan, the gain control offered at once, and Find Mixers asks nothing.
-    public init(
+    public convenience init(
         link: MixerLinkController = MixerLinkController(), store: UserDefaults = .standard,
         network: @escaping () -> ScanRange? = { ScanRange.firstSystemNetwork() },
         scan: @escaping @Sendable ([String]) async -> [FoundMixer] = { await MixerScanner.scan(hosts: $0) },
         checksUSBMixer: @escaping () -> Bool = { false }
     ) {
+        self.init(link: link, store: store, search: .oneNetwork(network, scan: scan), checksUSBMixer: checksUSBMixer)
+    }
+
+    /// Searches every network the device is on (#92): the #1018 check and a Template's Mixer by name look on all of
+    /// them, and a Mixer found on one is linked on that network.
+    ///
+    /// - Parameters:
+    ///   - store: where the Mixer's address is remembered.
+    ///   - plan: the networks to search, such as `ScanPlan.current()`; none when there's nothing to scan.
+    ///   - scan: asks every network in the plan who answers, such as `MixerScanner.scan(_:)`.
+    ///   - checksUSBMixer: whether the linked Mixer is checked as the one plugged in by USB (#1018), read live; as in
+    ///     `init(link:store:network:scan:checksUSBMixer:)`.
+    public convenience init(
+        link: MixerLinkController = MixerLinkController(), store: UserDefaults = .standard,
+        plan: @escaping @Sendable () async -> ScanPlan,
+        scan: @escaping @Sendable (ScanPlan) async -> [FoundMixer],
+        checksUSBMixer: @escaping () -> Bool = { false }
+    ) {
+        self.init(link: link, store: store, search: .everyNetwork(plan, scan: scan), checksUSBMixer: checksUSBMixer)
+    }
+
+    private init(link: MixerLinkController, store: UserDefaults, search: Search, checksUSBMixer: @escaping () -> Bool) {
         self.link = link
         self.store = store
-        self.network = network
-        self.scan = scan
+        self.search = search
         self.checksUSBMixer = checksUSBMixer
         address = store.string(forKey: Self.addressKey) ?? ""
         link.onConnected = { [weak self] identity in
@@ -116,15 +145,52 @@ public final class MixerSession {
     /// Counts new Links, so a check still asking the network is dropped once a newer Link is up.
     @ObservationIgnored private var connections = 0
 
+    /// The Mixer Find Mixers found, by address and network (#92), while `address` is still its address: a Link to it
+    /// uses that network. Never remembered between launches (interface numbers change between plug-ins), and an
+    /// address typed in Settings is a different one, so it links unbound as before.
+    @ObservationIgnored private var foundOn: (host: String, interfaceName: String)?
+
+    /// The network a Link to `address` uses: the one it was found on, if Find Mixers or a Template's search found it.
+    private func interfaceName(for address: String) -> String? {
+        foundOn.flatMap { $0.host == address ? $0.interfaceName : nil }
+    }
+
+    /// Remembers that `mixer` was found on its network, and makes its address the session's.
+    private func use(_ mixer: FoundMixer) {
+        foundOn = mixer.interface.map { (mixer.host, $0.name) }
+        address = mixer.host
+    }
+
     /// The linked Mixer is the one picked in Find Mixers, or the only one of its family on the network.
     private var linkedMixerIsUSBMixer: Bool {
         // The check off (the App Store build): the linked Mixer is the USB one, as before #1018.
         guard checksUSBMixer() else { return true }
         if let pickedUSBMixer, let identity = link.identity, link.host == pickedUSBMixer.host,
-           identity.networkName == pickedUSBMixer.identity.networkName, identity.model == pickedUSBMixer.identity.model {
+           identity.networkName == pickedUSBMixer.identity.networkName, identity.model == pickedUSBMixer.identity.model,
+           Self.sameNetwork(pickedUSBMixer.interface?.name, link.interfaceName) {
             return true
         }
         return usbMixerCheck == .onlyOne
+    }
+
+    /// Two networks are the same unless both are known and differ (#92): an unbound Link may be on either.
+    private static func sameNetwork(_ one: String?, _ other: String?) -> Bool {
+        guard let one, let other else { return true }
+        return one == other
+    }
+
+    /// Asks every network the session searches who answers: the Mixers found, and the networks searched in the plan's
+    /// order. Nil when there's no network to ask.
+    private func findMixers() async -> (found: [FoundMixer], networks: [NetworkInterface])? {
+        switch search {
+        case .oneNetwork(let network, let scan):
+            guard let range = network() else { return nil }
+            return (await scan(range.hosts), [])
+        case .everyNetwork(let plan, let scan):
+            let plan = await plan()
+            guard !plan.networks.isEmpty else { return nil }
+            return (await scan(plan), plan.networks.map(\.interface))
+        }
     }
 
     /// Asks the network which Mixers of the linked one's family answer, after the Link came up (#1018). Read only:
@@ -139,23 +205,30 @@ public final class MixerSession {
         }
         let connection = connections
         let family = MixerFamily.reading(model: identity.model)
+        let linkedInterface = link.interfaceName
         // With no network to ask, nothing else can answer: the linked Mixer is taken as the only one, as before.
-        var found: [FoundMixer] = []
-        if let range = network() { found = await scan(range.hosts) }
+        let searched = await findMixers()
         // A newer Link has its own check.
         guard connection == connections else { return }
-        var sameFamily = found.filter { MixerFamily.reading(model: $0.identity.model) == family }
-        if !sameFamily.contains(where: { $0.host == host }) {
+        let networks = searched?.networks ?? []
+        var sameFamily = (searched?.found ?? []).filter { MixerFamily.reading(model: $0.identity.model) == family }
+        // Every network counts (#92). A Link made on one network is that network's row; the same address on another
+        // network is another Mixer, as far as anything can tell until #89. An unbound Link is any row at its address.
+        if !sameFamily.contains(where: { $0.host == host && Self.sameNetwork($0.interface?.name, linkedInterface) }) {
             // The linked Mixer counts even when its reply to the scan was lost.
-            sameFamily.append(FoundMixer(host: host, identity: identity))
+            sameFamily.append(FoundMixer(host: host, identity: identity, interface: networks.first { $0.name == linkedInterface }))
         }
-        sameFamily.sort { (ScanRange.parse($0.host) ?? 0) < (ScanRange.parse($1.host) ?? 0) }
+        // By address, then in the plan's order (wired first).
+        func order(_ mixer: FoundMixer) -> (UInt32, Int) {
+            (ScanRange.parse(mixer.host) ?? 0, networks.firstIndex { $0.name == mixer.interface?.name } ?? networks.count)
+        }
+        sameFamily.sort { order($0) < order($1) }
         usbMixerCheck = sameFamily.count > 1 ? .several(sameFamily) : .onlyOne
     }
 
-    /// Connects to `address` and checks the new Link (#1018).
+    /// Connects to `address`, on the network it was found on if it was (#92), and checks the new Link (#1018).
     private func linkAndCheck(to address: String) async {
-        await link.connect(to: address, usbChannelCount: usbChannelCount)
+        await link.connect(to: address, interfaceName: interfaceName(for: address), usbChannelCount: usbChannelCount)
         await checkUSBMixer()
     }
 
@@ -223,7 +296,7 @@ public final class MixerSession {
     /// other Mixers of its family on the network.
     public func connect(toUSBMixer mixer: FoundMixer) async {
         pickedUSBMixer = mixer
-        address = mixer.host
+        use(mixer)
         await connect()
     }
 
@@ -239,7 +312,7 @@ public final class MixerSession {
         if asksForUSBMixer(among: found) {
             await connect(toUSBMixer: mixer)
         } else {
-            address = mixer.host
+            use(mixer)
             await connect()
         }
     }
@@ -256,14 +329,18 @@ public final class MixerSession {
 
     private func linkToTemplateMixer(at templateAddress: String, named networkName: String?) async {
         if !templateAddress.isEmpty {
+            // A saved address, as a remembered one: unbound.
+            foundOn = nil
             address = templateAddress
             await link.connect(to: address, usbChannelCount: usbChannelCount)
         }
-        guard let networkName, link.identity?.networkName != networkName, let range = network() else { return }
-        let found = await scan(range.hosts).first { $0.identity.networkName == networkName }?.host ?? templateAddress
+        guard let networkName, link.identity?.networkName != networkName, let searched = await findMixers() else { return }
+        // Found by name on one of the networks (#92): linked on that network. The first found, wired first.
+        let mixer = searched.found.first { $0.identity.networkName == networkName }
+        let found = mixer?.host ?? templateAddress
         guard found != address || link.identity == nil, !found.isEmpty else { return }
-        address = found
-        await link.connect(to: found, usbChannelCount: usbChannelCount)
+        if let mixer { use(mixer) } else { address = found }
+        await link.connect(to: found, interfaceName: interfaceName(for: found), usbChannelCount: usbChannelCount)
     }
 
     /// Tries a Link that is down again (during a Take, say). A Link that's up, connecting or idle is left alone.
