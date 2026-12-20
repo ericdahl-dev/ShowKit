@@ -19,6 +19,11 @@ public struct ScanRange: Equatable, Sendable {
         hosts = ((network + 1)..<broadcast).filter { $0 != own }.map(Self.format)
     }
 
+    /// Exactly `hosts`, for a test that asks chosen addresses on a chosen interface.
+    init(hosts: [String]) {
+        self.hosts = hosts
+    }
+
     /// A /22: at most 1,022 addresses.
     static let widestScanMask: UInt32 = 0xFFFF_FC00
 

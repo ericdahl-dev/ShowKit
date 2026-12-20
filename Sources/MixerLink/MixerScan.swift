@@ -1,16 +1,25 @@
 #if canImport(Network)
 import Foundation
 import OSC
+import Synchronization
 
 /// A mixer that answered Find mixers.
-public struct FoundMixer: Equatable, Sendable {
+public struct FoundMixer: Equatable, Sendable, Identifiable {
     /// Its IPv4 address, as the Mixer Link takes it.
     public var host: String
     public var identity: MixerIdentity
+    /// The network that found it (#92); nil from `MixerScanner.scan(hosts:)`, which searches one network unbound. One
+    /// Mixer answering on two networks is two `FoundMixer`s, one per network: nothing it answers proves they're the same
+    /// desk (#89).
+    public var interface: NetworkInterface?
 
-    public init(host: String, identity: MixerIdentity) {
+    /// Its network and address, such as "en2/192.168.1.50": unique in one scan's results.
+    public var id: String { "\(interface?.name ?? "")/\(host)" }
+
+    public init(host: String, identity: MixerIdentity, interface: NetworkInterface? = nil) {
         self.host = host
         self.identity = identity
+        self.interface = interface
     }
 }
 
@@ -34,10 +43,58 @@ public enum MixerScanner {
         await scan(hosts: hosts, probes: ports.map(MixerProbe.xinfo), timeout: timeout)
     }
 
+    /// Searches every network in `plan` at the same time (#92), each from its own socket bound to its interface
+    /// (`IP_BOUND_IF`), so a reply belongs to the network that read it and two networks on the same range stay apart.
+    /// Each network is paced on its own (ARP is per interface); all of them listen until `timeout` after the last
+    /// query on any of them, so two networks take about as long as one. A network whose interface is gone is skipped,
+    /// never asked unbound. Results are listed in the plan's order (wired first), then by address.
+    public static func scan(_ plan: ScanPlan, probes: [MixerProbe] = MixerFamily.probes, timeout: Duration = .seconds(1)) async -> [FoundMixer] {
+        let listening = ListenDeadline(senders: plan.networks.count, timeout: timeout)
+        return await withTaskGroup(of: (index: Int, found: [FoundMixer]).self) { group in
+            for (index, network) in plan.networks.enumerated() {
+                group.addTask {
+                    let found = await onScanQueue {
+                        scanBlocking(hosts: network.range.hosts, probes: probes, boundTo: network.interface.name, listening: listening)
+                    }
+                    return (index, found.map { FoundMixer(host: $0.host, identity: $0.identity, interface: network.interface) })
+                }
+            }
+            var results: [(index: Int, found: [FoundMixer])] = []
+            for await result in group { results.append(result) }
+            return results.sorted { $0.index < $1.index }.flatMap(\.found)
+        }
+    }
+
+    /// Asks `/xinfo` on each of `ports`, on every network in `plan`.
+    public static func scan(_ plan: ScanPlan, ports: [UInt16], timeout: Duration = .seconds(1)) async -> [FoundMixer] {
+        await scan(plan, probes: ports.map(MixerProbe.xinfo), timeout: timeout)
+    }
+
+    private static func onScanQueue<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async { continuation.resume(returning: work()) }
+        }
+    }
+
     private static func scanBlocking(hosts: [String], probes: [MixerProbe], timeout: Duration) -> [FoundMixer] {
+        scanBlocking(hosts: hosts, probes: probes, boundTo: nil, listening: ListenDeadline(senders: 1, timeout: timeout))
+    }
+
+    /// Asks `hosts` from one socket, bound to the interface named `interfaceName` when there is one, and lists who
+    /// answered, by address. Tells `listening` when its last query is sent, and listens until it says to stop.
+    private static func scanBlocking(hosts: [String], probes: [MixerProbe], boundTo interfaceName: String?,
+                                     listening: ListenDeadline) -> [FoundMixer] {
+        var sending = true
+        defer { if sending { listening.doneSending() } }
         let fd = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)
         guard fd >= 0 else { return [] }
         defer { close(fd) }
+        if let interfaceName {
+            // Gone (unplugged since the plan was made), or the system refused: skip it rather than ask unbound.
+            var index = Int32(bitPattern: if_nametoindex(interfaceName))
+            guard index != 0,
+                  setsockopt(fd, IPPROTO_IP, IP_BOUND_IF, &index, socklen_t(MemoryLayout<Int32>.size)) == 0 else { return [] }
+        }
         _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK)
 
         var found: [String: MixerIdentity] = [:]
@@ -45,9 +102,12 @@ public enum MixerScanner {
         // and a burst of a thousand lookups is dropped on Wi-Fi, so a cold scan finds nothing (seen on the XR18).
         for host in hosts {
             for probe in probes { send(probe.request, to: host, port: probe.port, on: fd) }
-            collect(on: fd, probes: probes, into: &found, until: ContinuousClock.now + .milliseconds(2))
+            let paced = ContinuousClock.now + .milliseconds(2)
+            collect(on: fd, probes: probes, into: &found) { ContinuousClock.now < paced }
         }
-        collect(on: fd, probes: probes, into: &found, until: ContinuousClock.now + timeout)
+        sending = false
+        listening.doneSending()
+        collect(on: fd, probes: probes, into: &found) { !listening.isOver }
         return found
             .map { FoundMixer(host: $0.key, identity: $0.value) }
             .sorted { (ScanRange.parse($0.host) ?? 0) < (ScanRange.parse($1.host) ?? 0) }
@@ -74,11 +134,11 @@ public enum MixerScanner {
         }
     }
 
-    /// Reads replies until `deadline`, keyed by the address they came from. A reply is read by the probe for the port
+    /// Reads replies while `keepGoing`, keyed by the address they came from. A reply is read by the probe for the port
     /// it came from, or by any probe that can read it.
-    private static func collect(on fd: Int32, probes: [MixerProbe], into found: inout [String: MixerIdentity], until deadline: ContinuousClock.Instant) {
+    private static func collect(on fd: Int32, probes: [MixerProbe], into found: inout [String: MixerIdentity], while keepGoing: () -> Bool) {
         var buffer = [UInt8](repeating: 0, count: 2048)
-        while ContinuousClock.now < deadline {
+        while keepGoing() {
             var from = sockaddr_in()
             var length = socklen_t(MemoryLayout<sockaddr_in>.size)
             let count = withUnsafeMutablePointer(to: &from) {
@@ -95,6 +155,38 @@ public enum MixerScanner {
             var text = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
             inet_ntop(AF_INET, &from.sin_addr, &text, socklen_t(INET_ADDRSTRLEN))
             found[String(cString: text)] = identity
+        }
+    }
+}
+
+/// When a scan's networks stop listening (#92): `timeout` after the last query on any of them, once every network has
+/// sent its last.
+private final class ListenDeadline: Sendable {
+    private struct State {
+        var senders: Int
+        var lastSent: ContinuousClock.Instant?
+    }
+
+    private let state: Mutex<State>
+    private let timeout: Duration
+
+    init(senders: Int, timeout: Duration) {
+        state = Mutex(State(senders: senders))
+        self.timeout = timeout
+    }
+
+    /// One network sent its last query (or has none to send).
+    func doneSending() {
+        state.withLock {
+            $0.senders -= 1
+            $0.lastSent = ContinuousClock.now
+        }
+    }
+
+    var isOver: Bool {
+        state.withLock { state in
+            guard state.senders <= 0, let lastSent = state.lastSent else { return false }
+            return ContinuousClock.now >= lastSent + timeout
         }
     }
 }
