@@ -2,6 +2,7 @@
 import Foundation
 @testable import MixerLink
 import Network
+import OSC
 import Synchronization
 import Testing
 
@@ -65,17 +66,95 @@ struct LinkInterfaceTests {
         #expect(endpoints.allSatisfy { $0.interfaceName == "en2" }, "\(endpoints)")
     }
 
-    @Test("A Link told a network still links, and says which network it was told (lo0 isn't listed, so here unbound)")
+    @Test("A Link told a network its connection can't be held to still links, unbound, and reports no network")
     @MainActor
-    func linkOnLoopbackStillLinks() async throws {
+    func linkOnUnlistedInterfaceReportsNone() async throws {
         let mixer = try await FakeXAirMixer()
         // As in MixerLinkEndToEndTests: on a busy runner one connect can time out, and the Link keeps trying.
-        let link = MixerLinkController(timeout: Loopback.mixedTimeout, renewEvery: .milliseconds(100))
+        // The controller is told lo0 is listed; the connection's own lookup (the system's monitor, which doesn't list
+        // lo0) decides, and the Link reports what the connection is held to: nothing.
+        let link = MixerLinkController(timeout: Loopback.mixedTimeout, renewEvery: .milliseconds(100), listsInterface: { _ in true })
 
         await link.connect(to: "127.0.0.1:\(mixer.port)", interfaceName: "lo0", usbChannelCount: 0)
 
         #expect(await eventually(30) { link.identity?.networkName == "FOH-XR18" }, "\(link.status)")
-        #expect(link.interfaceName == "lo0")
+        #expect(link.interfaceName == nil, "never a network the connection isn't held to")
+    }
+
+    // MARK: What the Link vouches for: the network its connection is held to, at connect and on every rebuild
+
+    @Test("A Link told a network the system lists is held to it, and reports it")
+    @MainActor
+    func listedInterfaceIsReported() async {
+        let seen = Seen()
+        let link = MixerLinkController(listsInterface: { $0 == "en2" }) { endpoint, _ in
+            seen.add(endpoint)
+            return FakeMixerDriver()
+        }
+
+        await link.connect(to: "10.0.0.20", interfaceName: "en2", usbChannelCount: 0)
+
+        #expect(link.interfaceName == "en2")
+        #expect(seen.all.map(\.interfaceName) == ["en2"])
+    }
+
+    @Test("A Link told a network the system doesn't list connects unbound, and reports no network")
+    @MainActor
+    func unlistedInterfaceIsNotReported() async {
+        let seen = Seen()
+        let link = MixerLinkController(listsInterface: { _ in false }) { endpoint, _ in
+            seen.add(endpoint)
+            return FakeMixerDriver()
+        }
+
+        await link.connect(to: "10.0.0.20", interfaceName: "en2", usbChannelCount: 0)
+
+        #expect(link.identity != nil)
+        #expect(link.interfaceName == nil)
+        #expect(seen.all.map(\.interfaceName) == [nil])
+    }
+
+    @Test("A connection held to lo0 carries the Mixer's replies, and records lo0")
+    func boundConnectionCarriesReplies() async throws {
+        let loopback = try #require(await Self.loopbackInterface(), "no loopback interface from NWPathMonitor")
+        let mixer = try await FakeXAirMixer()
+        let lookup = Switchable(loopback)
+        let binding = LinkBinding(lookup: { lookup.find($0) })
+        var endpoint = MixerEndpoint(host: "127.0.0.1", port: mixer.port, interfaceName: "lo0")
+        endpoint.binding = binding
+        let client = OSCUDPClient(endpoint: endpoint)
+
+        let reply = try await client.request(OSCMessage("/xinfo", []), timeout: Loopback.replyTimeout)
+
+        #expect(reply.address == "/xinfo")
+        #expect(binding.interfaceName == "lo0")
+    }
+
+    @Test("A rebuild after the interface vanished is unbound and records none; one after it came back is held to it again")
+    func rebuildRecordsWhatItHolds() async throws {
+        let loopback = try #require(await Self.loopbackInterface(), "no loopback interface from NWPathMonitor")
+        let mixer = try await FakeXAirMixer()
+        let lookup = Switchable(loopback)
+        let binding = LinkBinding(lookup: { lookup.find($0) })
+        var endpoint = MixerEndpoint(host: "127.0.0.1", port: mixer.port, interfaceName: "lo0")
+        endpoint.binding = binding
+        let client = OSCUDPClient(endpoint: endpoint)
+        _ = try await client.request(OSCMessage("/xinfo", []), timeout: Loopback.replyTimeout)
+        #expect(binding.interfaceName == "lo0")
+
+        // Unplugged: the system no longer lists it, and the connection fails.
+        lookup.set(nil)
+        await client.connectionFailed(.posix(.ENETDOWN))
+        let unbound = try await client.request(OSCMessage("/xinfo", []), timeout: Loopback.replyTimeout)
+        #expect(unbound.address == "/xinfo", "the rebuilt connection is unbound and still reaches the Mixer")
+        #expect(binding.interfaceName == nil)
+
+        // Plugged back in, and the next rebuild.
+        lookup.set(loopback)
+        await client.connectionFailed(.posix(.ENETDOWN))
+        let bound = try await client.request(OSCMessage("/xinfo", []), timeout: Loopback.replyTimeout)
+        #expect(bound.address == "/xinfo")
+        #expect(binding.interfaceName == "lo0")
     }
 
     /// lo0, from a path monitor asked for loopback; nil if none comes within two seconds.
@@ -106,6 +185,14 @@ struct LinkInterfaceTests {
                 return first
             }
         }
+    }
+
+    /// A lookup a test switches: finds `interface` by its name, or nothing once it's gone.
+    final class Switchable: Sendable {
+        private let current: Mutex<NWInterface?>
+        init(_ interface: NWInterface?) { current = Mutex(interface) }
+        func set(_ interface: NWInterface?) { current.withLock { $0 = interface } }
+        func find(_ name: String) -> NWInterface? { current.withLock { $0?.name == name ? $0 : nil } }
     }
 
     final class Seen: Sendable {
