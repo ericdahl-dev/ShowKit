@@ -325,9 +325,11 @@ struct RawDecodersTests {
             let raw = Redactor.capture(bytes, context: context, limit: 64, decodeAs: .osc)
             #expect(raw.bytes.count == raw.length)
             _ = try JSONEncoder().encode(raw)
-            // OSC that decodes before masking decodes after, with the same argument types, numbers and blob sizes.
+            // Well-formed OSC (it reads to its end, with NUL padding, as the redactor checks) that decodes before
+            // masking decodes after, with the same argument types, numbers and blob sizes. OSC the decoder only
+            // tolerates, with stray bytes at the end or in the padding, is read as text, which leans toward masking.
             // Known addresses are left out: zeroing one inside a string would end the string early.
-            if let before = try? RawOSCDecoder.decode(bytes) {
+            if !Redactor.oscStructureRanges(bytes).isEmpty, let before = try? RawOSCDecoder.decode(bytes) {
                 let masked = Redactor.redact(bytes, context: RedactionContext(networkNames: ["PGM"])).bytes
                 let after = try? RawOSCDecoder.decode(masked)
                 if after.map(Self.shape) != Self.shape(before) { broken.append(bytes) }
