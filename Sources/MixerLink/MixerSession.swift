@@ -52,7 +52,7 @@ public final class MixerSession {
     ///     the Link is as it was before #1018: no scan, the gain control offered at once, and Find Mixers asks nothing.
     public init(
         link: MixerLinkController = MixerLinkController(), store: UserDefaults = .standard,
-        network: @escaping () -> ScanRange? = { ScanRange.currentNetwork() },
+        network: @escaping () -> ScanRange? = { ScanRange.firstSystemNetwork() },
         scan: @escaping @Sendable ([String]) async -> [FoundMixer] = { await MixerScanner.scan(hosts: $0) },
         checksUSBMixer: @escaping () -> Bool = { false }
     ) {
