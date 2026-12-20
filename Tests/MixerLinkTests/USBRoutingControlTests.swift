@@ -208,7 +208,8 @@ struct SimSceneUSBRoutingTests {
         #expect(channels.count == 18)
         #expect(channels.allSatisfy { $0.tap == USBTapPoint(isAfterFader: false, followsMute: false) })
         #expect(channels.prefix(16).map(\.source) == (1...16).map { .channel($0) })
-        #expect(routing.changes(from: routing)?.isEmpty == true)
+        // PRE and the factory AIN tap both read as (false, false); this pins the scene as different from AIN.
+        #expect(USBSendRouting.xAir(.standard(lastTwo: .inputs)).changes(from: routing)?.channels.map(\.usbChannel) == Array(1...18))
     }
 
     @Test("X32: USB 25-32 carry nothing (card block on User Out 25-32, every one OFF)")

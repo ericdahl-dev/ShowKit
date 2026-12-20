@@ -12,5 +12,5 @@ The wrong-routing scenes (ShowRecorder #1400) were made here first, using only k
 - `x32-usb-upper-empty.json`: card outputs 25-32 come from user outs 25-32, all OFF, so USB 25-32 carry nothing.
 - `xr18-usb-pre-tap.json` (ShowRecorder #1427): every USB send carries its own input at tap 8 (PRE) instead of AIN. It records fine; the routing check shows a note, not a problem.
 
-The simulator answers each of these as read. It doesn't take the X Air's routing writes (`/routing/usb/NN/src` and
-`/pos`): it knows only `/routing/usb/NN`, and drops a set to an address it doesn't have.
+The simulator answers each of these as read. Since ShowRecorder #1426 it also takes the X Air's routing writes
+(`/routing/usb/NN/src` and `/pos`), echoes each set with no arguments, and reads the send back whole.
