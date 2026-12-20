@@ -83,9 +83,20 @@ struct RedactorTests {
 
     @Test("Six colons without a double colon, or a group of five hex digits, are not IPv6")
     func ipv6NotMatched() {
-        for text in ["1:2:3:4:5:6:7", "12345::1", "a:::b", "::"] {
+        for text in ["1:2:3:4:5:6:7", "a:::b", "::"] {
             #expect(Self.kinds(text).allSatisfy { $0 != .ipv6Text }, "\(text)")
         }
+        // A five-digit group can't start an address, but its last four digits can: the retry that finds an address
+        // after a label ending in a hex letter (deadfe80::1) masks 2345::1 too, leaning toward masking.
+        #expect(Self.redacted("12345::1") == "1xxxx::x")
+    }
+
+    @Test("A full or compressed IPv6 address after a label ending in a hex character is masked")
+    func ipv6AfterHexLabel() {
+        #expect(Self.redacted("ipv6:2001:db8:85a3:0:0:8a2e:370:7334") == "ipv6:xxxx:xxx:xxxx:x:x:xxxx:xxx:xxxx")
+        #expect(Self.redacted("ipv6:2001:db8:85a3:1::8a2e:370:7334") == "ipv6:xxxx:xxx:xxxx:x::xxxx:xxx:xxxx")
+        #expect(Self.redacted("deadfe80::1") == "deadxxxx::x")
+        #expect(Self.kinds("ipv6:2001:db8:85a3:0:0:8a2e:370:7334") == [.ipv6Text])
     }
 
     @Test("MAC addresses are masked with colons or dashes")
@@ -95,6 +106,23 @@ struct RedactorTests {
         #expect(Self.kinds("00-1a-2b-3c-4d-5e") == [.macText])
         #expect(Self.redacted("00:1a:2b:3c:4d") == "00:1a:2b:3c:4d")
         #expect(Self.redacted("00:1a-2b:3c:4d:5e") == "00:1a-2b:3c:4d:5e")
+    }
+
+    @Test("A MAC address after a label is masked, and the label's letters stay")
+    func macAfterLabel() {
+        #expect(Self.redacted("MAC:00:11:22:33:44:55") == "MAC:xx:xx:xx:xx:xx:xx")
+        #expect(Self.redacted("mac:aa:bb:cc:dd:ee:ff") == "mac:xx:xx:xx:xx:xx:xx")
+        #expect(Self.redacted("ID AC00:11:22:33:44:55") == "ID ACxx:xx:xx:xx:xx:xx")
+        #expect(Self.redacted("mac=00-1a-2b-3c-4d-5e") == "mac=xx-xx-xx-xx-xx-xx")
+        #expect(Self.kinds("MAC:00:11:22:33:44:55") == [.macText])
+        for text in ["12:34:56", "LCL:3", "MAC:00:11:22:33:44"] {
+            #expect(Self.redacted(text) == text, "\(text)")
+        }
+    }
+
+    @Test("A run of more than six hex pairs is masked whole")
+    func macLongRun() {
+        #expect(Self.redacted("00:11:22:33:44:55:66") == "xx:xx:xx:xx:xx:xx:xx")
     }
 
     @Test("Redacting twice changes nothing more")
@@ -119,6 +147,18 @@ struct RedactorTests {
         #expect(Self.redacted("WING,10.0.0.2,FOH,wing-rack,ABC123\0\0") == "WING,xx.x.x.x,xxx,wing-rack,xxxxxx\0\0")
     }
 
+    @Test("A WING name with a comma is masked whole, and the serial is still found by counting from the right")
+    func wingReplyCommaName() {
+        let reply = "WING,192.168.1.71,Main, FOH,ngc-full,S12345,3.0"
+        #expect(Self.redacted(reply) == "WING,xxx.xxx.x.xx,xxxxxxxxx,ngc-full,xxxxxx,3.0")
+        #expect(Self.redacted("WING,10.0.0.2,A,B,C,wing-rack,S9\n") == "WING,xx.x.x.x,xxxxx,wing-rack,xx\n")
+    }
+
+    @Test("A WING reply with a lowercase prefix is masked too")
+    func wingReplyLowercase() {
+        #expect(Self.redacted("wing,10.0.0.2,FOH,wing-rack,ABC123,3.0.5") == "wing,xx.x.x.x,xxx,wing-rack,xxxxxx,3.0.5")
+    }
+
     @Test("An OSC string reply keeps its length a multiple of 4 and still decodes after masking")
     func oscFraming() throws {
         let message = OSCMessage("/xinfo", ["192.168.1.146", "XR18-2B-3C-4D", "XR18", "1.22"])
@@ -137,6 +177,42 @@ struct RedactorTests {
         let result = Redactor.redact(bytes, context: RedactionContext(networkNames: ["studio mixer"]))
         #expect(try OSCMessage(decoding: result.bytes) == OSCMessage("/status", ["active", "xxx.xxx.x.xx", "xxxxxxxxxxxx"]))
         #expect(result.redactions.contains { $0.kind == .networkName && $0.length == 12 })
+    }
+
+    @Test("A network name that matches the OSC type tags leaves them alone, so the message still decodes")
+    func networkNameInTypeTags() throws {
+        let bytes = OSCMessage("/xinfo", ["192.168.1.146", "ss-mixer", "XR18", "1.22"]).encoded()
+        let result = Redactor.redact(bytes, context: RedactionContext(networkNames: ["ss"]))
+        #expect(result.bytes.count == bytes.count)
+        #expect(try OSCMessage(decoding: result.bytes) == OSCMessage("/xinfo", ["xxx.xxx.x.xxx", "xx-mixer", "XR18", "1.22"]))
+    }
+
+    @Test("A network name that matches the OSC address leaves it alone, but its arguments are masked")
+    func networkNameInAddress() throws {
+        let bytes = OSCMessage("/status", ["active", "192.168.1.62", "ST"]).encoded()
+        let result = Redactor.redact(bytes, context: RedactionContext(networkNames: ["ST"]))
+        #expect(try OSCMessage(decoding: result.bytes) == OSCMessage("/status", ["active", "xxx.xxx.x.xx", "xx"]))
+    }
+
+    @Test("The path text inside an X32 node reply is an argument, so a network name in it is masked")
+    func networkNameInNodeReply() {
+        // node\0\0\0\0 ,s\0\0 then the string: the address "node" has no slash, so it's built by hand.
+        let text = Array("/no/01 \"no\"".utf8)
+        var bytes = Array("node".utf8) + [0, 0, 0, 0] + Array(",s".utf8) + [0, 0]
+        bytes += text + [UInt8](repeating: 0, count: 4 - text.count % 4)
+        let masked = Redactor.redact(bytes, context: RedactionContext(networkNames: ["no"])).bytes
+        #expect(Array(masked[0..<12]) == Array(bytes[0..<12]))
+        #expect(String(decoding: masked[12...], as: UTF8.self).hasPrefix("/xx/01 \"xx\""))
+    }
+
+    @Test("A network name that matches a bundled message's address or type tags leaves the bundle readable")
+    func networkNameInBundle() throws {
+        let message = OSCMessage("/status", ["active", "St"]).encoded()
+        var bytes = Array("#bundle".utf8) + [0] + [0, 0, 0, 0, 0, 0, 0, 1]
+        bytes += [0, 0, 0, UInt8(message.count)] + message
+        let masked = Redactor.redact(bytes, context: RedactionContext(networkNames: ["st", "bundle"])).bytes
+        #expect(Array(masked[0..<20]) == Array(bytes[0..<20]))
+        #expect(try OSCMessage(decoding: Array(masked[20...])) == OSCMessage("/status", ["active", "xx"]))
     }
 
     @Test("An empty or one-byte network name masks nothing")
@@ -239,6 +315,52 @@ struct RedactorTests {
         #expect(raw.droppedForPrivacy)
         #expect(raw.base64.isEmpty && raw.length == 0 && raw.originalLength == bytes.count)
         #expect(raw.redactions.isEmpty)
+    }
+
+    /// An OSC message built by hand, for addresses the OSC module won't encode.
+    static func oscBytes(address: [UInt8], string: String) -> [UInt8] {
+        func padded(_ bytes: [UInt8]) -> [UInt8] { bytes + [UInt8](repeating: 0, count: 4 - bytes.count % 4) }
+        return padded(address) + padded(Array(",s".utf8)) + padded(Array(string.utf8))
+    }
+
+    @Test("An OSC message whose address isn't ASCII is still checked against the denylist, and dropped")
+    func capturedDeniedNonASCIIAddress() {
+        let bytes = Self.oscBytes(address: Array("/-prefs/é/ip".utf8), string: "Home WiFi")
+        let raw = Redactor.capture(bytes, context: .none)
+        #expect(raw.droppedForPrivacy)
+        #expect(raw.base64.isEmpty)
+    }
+
+    @Test("An OSC message whose address is longer than 256 bytes is still checked against the denylist, and dropped")
+    func capturedDeniedLongAddress() {
+        let address = "/" + String(repeating: "a", count: 294) + "/ssid"
+        #expect(address.utf8.count == 300)
+        let raw = Redactor.capture(Self.oscBytes(address: Array(address.utf8), string: "Home WiFi"), context: .none)
+        #expect(raw.droppedForPrivacy)
+        #expect(raw.base64.isEmpty)
+    }
+
+    @Test("Bytes that start like an OSC address but have no end to it are dropped, since they can't be checked")
+    func capturedUnreadableAddress() {
+        let raw = Redactor.capture(Array("/-prefs/ssid Home WiFi".utf8), context: .none)
+        #expect(raw.droppedForPrivacy)
+        // A long allowed address is kept.
+        let address = "/" + String(repeating: "a", count: 299)
+        #expect(!Redactor.capture(Self.oscBytes(address: Array(address.utf8), string: "ok"), context: .none).droppedForPrivacy)
+    }
+
+    // MARK: Coding
+
+    @Test("A redaction kind from a later release decodes, and encodes back as it was")
+    func unknownKind() throws {
+        let json = Data(#"{"offset":0,"length":1,"kind":"futureKind"}"#.utf8)
+        let redaction = try JSONDecoder().decode(Redaction.self, from: json)
+        #expect(redaction.kind.rawValue == "futureKind")
+        #expect(redaction.offset == 0 && redaction.length == 1)
+        let again = try JSONDecoder().decode(Redaction.self, from: JSONEncoder().encode(redaction))
+        #expect(again == redaction)
+        #expect(String(decoding: try JSONEncoder().encode(Redaction(offset: 1, length: 2, kind: .ipv4Text)), as: UTF8.self)
+            .contains(#""kind":"ipv4Text""#))
     }
 
     @Test("A denied entry keeps its address string, with droppedForPrivacy set and an empty base64")

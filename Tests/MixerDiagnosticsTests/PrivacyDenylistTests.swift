@@ -45,6 +45,9 @@ struct PrivacyDenylistTests {
                     "hw.mac", "settings.wifiPassword", "net.SSID"] {
             #expect(PrivacyDenylist.isDenied(uiKey: key), "\(key)")
         }
+        for key in ["settings.network", "settings.network.mode", "misc.devicename"] {
+            #expect(PrivacyDenylist.isDenied(uiKey: key), "\(key)")
+        }
         for key in ["i.0.mix", "i.0.keysrc", "m.mix", "settings.ipad", "var.mtk.rec"] {
             #expect(!PrivacyDenylist.isDenied(uiKey: key), "\(key)")
         }
