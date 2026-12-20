@@ -6,8 +6,9 @@ import Foundation
 public struct MixerEndpoint: Equatable, Sendable {
     public var host: String
     public var port: UInt16
-    /// The network interface the Mixer was found on ("en2"), so the Link can use that network (#92). Nil for an
-    /// address typed or remembered: the Link then goes wherever the system routes the address, as it always has.
+    /// The network interface the Mixer was found on ("en2"): the Link is held to that network while the system lists
+    /// it (#92). Nil for an address typed or remembered: the Link then goes wherever the system routes the address, as
+    /// it always has.
     public var interfaceName: String?
 
     /// The port an address typed without one is asked on first: the first family's. Detection asks the others too.

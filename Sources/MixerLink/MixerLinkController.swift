@@ -97,6 +97,12 @@ public final class MixerLinkController {
         connectedHost = endpoint.host
         connectedInterfaceName = interfaceName
         sources = []
+        if interfaceName != nil {
+            // The connection is held to that network by name (#92), so the system's list of interfaces is needed first.
+            await LinkInterfaces.shared.firstPath()
+            // A newer connect owns the Link now.
+            guard connect == connects else { return }
+        }
         let driver = makeDriver(endpoint, timeout)
         do throws(MixerLinkProblem) {
             var attempts = 1

@@ -38,7 +38,7 @@ public final class WingDriver: MixerDriver {
     public init(endpoint: MixerEndpoint, oscPort: UInt16 = 2223, timeout: Duration = .seconds(1.5),
                 rereadEvery: Duration = WingDriver.rereadInterval) {
         self.endpoint = endpoint
-        client = OSCUDPClient(endpoint: MixerEndpoint(host: endpoint.host, port: oscPort))
+        client = OSCUDPClient(endpoint: endpoint.on(port: oscPort))
         self.timeout = timeout
         self.rereadEvery = rereadEvery
     }
@@ -171,7 +171,7 @@ public final class WingDriver: MixerDriver {
 enum TextRequest {
     static func ask(_ request: [UInt8], at endpoint: MixerEndpoint, timeout: Duration) async throws(MixerLinkProblem) -> [UInt8] {
         guard let port = NWEndpoint.Port(rawValue: endpoint.port) else { throw .invalidAddress(endpoint.host) }
-        let connection = NWConnection(host: NWEndpoint.Host(endpoint.host), port: port, using: .udp)
+        let connection = NWConnection(host: NWEndpoint.Host(endpoint.host), port: port, using: endpoint.udpParameters())
         defer { connection.cancel() }
         let waiting = Mutex<CheckedContinuation<[UInt8]?, Never>?>(nil)
         let finish: @Sendable ([UInt8]?) -> Void = { reply in
