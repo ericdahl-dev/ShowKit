@@ -99,7 +99,13 @@ struct LinkInterfaceTests {
     final class Answered: Sendable {
         private let done = Mutex(false)
         /// True the first time only.
-        func first() -> Bool { done.withLock { defer { $0 = true }; return !$0 } }
+        func first() -> Bool {
+            done.withLock { done in
+                let first = !done
+                done = true
+                return first
+            }
+        }
     }
 
     final class Seen: Sendable {
