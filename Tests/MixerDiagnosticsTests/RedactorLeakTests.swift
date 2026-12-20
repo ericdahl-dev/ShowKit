@@ -5,7 +5,8 @@ import Testing
 @testable import MixerDiagnostics
 
 /// A seeded random search for leaks (#71): thousands of inputs, each hiding one sensitive value among random labels and
-/// text, as plain text, in an OSC string and in an OSC blob. The seed is fixed, so a failure reproduces. Forms the
+/// text, as plain text, in an OSC string and in an OSC blob. Every hex digit of an address, and every byte of a name or
+/// a serial, must be masked where it was put. The seed is fixed, so a failure reproduces. Forms the
 /// redactor deliberately leaves alone are never made: five-part dotted numbers, an IPv6 `%zone`, a network name under
 /// 2 bytes, and a digit touching an IPv4 address.
 @Suite("Redactor leak search")
@@ -23,11 +24,24 @@ struct RedactorLeakTests {
         }
     }
 
-    /// One input: the text around the value, the sensitive strings that must not survive, and the context.
+    /// A sensitive value inside the input: where it is, and whether every byte must be masked (a name or a serial) or
+    /// every hex digit (an address).
+    struct Secret {
+        var value: String
+        var offset: Int
+        var everyByte: Bool
+    }
+
+    /// One input: the text around the value, the sensitive values, and the context.
     struct Case {
         var text: String
-        var secrets: [String]
+        var secrets: [Secret]
         var context: RedactionContext = .none
+    }
+
+    /// A secret at the end of `before`, the text that comes ahead of it.
+    static func secret(_ value: String, after before: String, everyByte: Bool = false) -> Secret {
+        Secret(value: value, offset: before.utf8.count, everyByte: everyByte)
     }
 
     enum Kind: CaseIterable { case ipv4, ipv6, mac, wing, networkName }
@@ -70,7 +84,8 @@ struct RedactorLeakTests {
         case .ipv4:
             let address = ipv4(&rng)
             let tail = ["", ".", ":\(Int.random(in: 1...65535, using: &rng))"].randomElement(using: &rng)!
-            return Case(text: prefix + label(&rng, digitAllowed: false) + address + tail + suffix(&rng), secrets: [address])
+            let before = prefix + label(&rng, digitAllowed: false)
+            return Case(text: before + address + tail + suffix(&rng), secrets: [secret(address, after: before)])
         case .ipv6:
             let address: String
             switch Int.random(in: 0..<4, using: &rng) {
@@ -83,11 +98,13 @@ struct RedactorLeakTests {
             case 2: address = "::" + (upper ? "FFFF" : "ffff") + ":" + ipv4(&rng)
             default: address = (upper ? "FE80" : "fe80") + "::" + hexGroup(&rng, upper: upper)
             }
-            return Case(text: prefix + label(&rng, digitAllowed: true) + address + suffix(&rng), secrets: [address])
+            let before = prefix + label(&rng, digitAllowed: true)
+            return Case(text: before + address + suffix(&rng), secrets: [secret(address, after: before)])
         case .mac:
             let separator = Bool.random(using: &rng) ? ":" : "-"
             let address = (0..<6).map { _ in hexGroup(&rng, upper: upper, length: 2) }.joined(separator: separator)
-            return Case(text: prefix + label(&rng, digitAllowed: true) + address + suffix(&rng), secrets: [address])
+            let before = prefix + label(&rng, digitAllowed: true)
+            return Case(text: before + address + suffix(&rng), secrets: [secret(address, after: before)])
         case .wing:
             let words = (0..<Int.random(in: 1...3, using: &rng)).map { _ in "Q" + text(Int.random(in: 2...5, using: &rng), &rng) }
             let name = words.joined(separator: [",", ", ", " "].randomElement(using: &rng)!)
@@ -95,24 +112,39 @@ struct RedactorLeakTests {
                 String(Int.random(in: 0..<36, using: &rng), radix: 36).uppercased()
             }.joined()
             let model = ["ngc-full", "wing-rack", "wing-compact"].randomElement(using: &rng)!
-            let firmware = Bool.random(using: &rng) ? ",3.\(Int.random(in: 0...9, using: &rng)).\(Int.random(in: 0...9, using: &rng))" : ""
+            let digit = { (rng: inout SeededGenerator) in String(Int.random(in: 0...9, using: &rng)) }
+            // A dotted version, none, an empty field, a V in front, no dot, or a version then an empty field.
+            let firmware = [",3.\(digit(&rng)).\(digit(&rng))", "", ",", ",V3.\(digit(&rng))", ",\(digit(&rng))",
+                            ",3.\(digit(&rng)),"].randomElement(using: &rng)!
             let wing = upper ? "WING," : "wing,"
-            let reply = wing + ipv4(&rng) + "," + name + "," + model + "," + serial + firmware
-            let before = ["", "\n", " ", "= ", "reply: "].randomElement(using: &rng)!
-            return Case(text: prefix + before + reply + "\n" + suffix(&rng), secrets: [name, serial])
+            let before = prefix + ["", "\n", " ", "= ", "reply: "].randomElement(using: &rng)! + wing + ipv4(&rng) + ","
+            let beforeSerial = before + name + "," + model + ","
+            return Case(text: beforeSerial + serial + firmware + "\n" + suffix(&rng), secrets: [
+                secret(name, after: before, everyByte: true), secret(serial, after: beforeSerial, everyByte: true),
+            ])
         case .networkName:
             let name = text(Int.random(in: 2...12, using: &rng), &rng)
                 .replacingOccurrences(of: " ", with: Bool.random(using: &rng) ? " " : "-")
             guard name.trimmingCharacters(in: .whitespaces).utf8.count >= 2 else { return makeCase(.networkName, &rng) }
             let shown = upper ? name.uppercased() : name.lowercased()
-            return Case(text: prefix + label(&rng, digitAllowed: true) + shown + suffix(&rng), secrets: [name],
+            let before = prefix + label(&rng, digitAllowed: true)
+            return Case(text: before + shown + suffix(&rng), secrets: [secret(shown, after: before, everyByte: true)],
                         context: RedactionContext(networkNames: [name]))
         }
     }
 
-    static func leaks(_ output: [UInt8], _ secrets: [String]) -> [String] {
-        let lowered = String(decoding: output, as: UTF8.self).lowercased()
-        return secrets.filter { lowered.contains($0.lowercased()) }
+    /// The secrets not fully masked in `output`, where the input text starts at `base`: a name or a serial must be all
+    /// `x`, and every hex digit of an address must be `x`. A secret that survives whole anywhere after `base` is a leak as well.
+    static func leaks(_ output: [UInt8], base: Int, _ input: Case) -> [String] {
+        let lowered = String(decoding: output[min(base, output.count)...], as: UTF8.self).lowercased()
+        return input.secrets.filter { secret in
+            if lowered.contains(secret.value.lowercased()) { return true }
+            return Array(secret.value.utf8).enumerated().contains { index, byte in
+                let position = base + secret.offset + index
+                guard position < output.count else { return true }
+                return (secret.everyByte || Redactor.isHex(byte)) && output[position] != UInt8(ascii: "x")
+            }
+        }.map(\.value)
     }
 
     static func padded(_ bytes: [UInt8]) -> [UInt8] { bytes + [UInt8](repeating: 0, count: 4 - bytes.count % 4) }
@@ -130,7 +162,7 @@ struct RedactorLeakTests {
             let plain = Redactor.capture(text, context: input.context)
             if !plain.droppedForPrivacy {
                 if plain.length != text.count { failures.append("length \(input.text)") }
-                for secret in Self.leaks(plain.bytes, input.secrets) { failures.append("text: \(secret) in \(input.text)") }
+                for secret in Self.leaks(plain.bytes, base: 0, input) { failures.append("text: \(secret) in \(input.text)") }
             }
 
             // An OSC string argument: it still decodes, and the string holds no secret.
@@ -139,8 +171,9 @@ struct RedactorLeakTests {
             if !osc.droppedForPrivacy {
                 if osc.length != message.count { failures.append("osc length \(input.text)") }
                 if let decoded = try? OSCMessage(decoding: osc.bytes), decoded.address == "/mc/raw", decoded.arguments.count == 1,
-                   case .string(let string) = decoded.arguments[0] {
-                    for secret in Self.leaks(Array(string.utf8), input.secrets) { failures.append("osc: \(secret) in \(input.text)") }
+                   case .string = decoded.arguments[0] {
+                    // The string starts after "/mc/raw\0" and ",s\0\0".
+                    for secret in Self.leaks(osc.bytes, base: 12, input) { failures.append("osc: \(secret) in \(input.text)") }
                 } else {
                     failures.append("osc doesn't decode: \(input.text)")
                 }
@@ -156,8 +189,7 @@ struct RedactorLeakTests {
                 if output.count != blob.count || Array(output.prefix(header.count)) != header {
                     failures.append("blob framing \(input.text)")
                 } else {
-                    let data = Array(output[header.count..<(header.count + text.count)])
-                    for secret in Self.leaks(data, input.secrets) { failures.append("blob: \(secret) in \(input.text)") }
+                    for secret in Self.leaks(output, base: header.count, input) { failures.append("blob: \(secret) in \(input.text)") }
                 }
             }
         }

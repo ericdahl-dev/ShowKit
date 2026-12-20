@@ -99,6 +99,8 @@ struct RedactorTests {
         #expect(Self.redacted("ipv6:2001:db8:85a3:1::8a2e:370:7334") == "ipv6:xxxx:xxx:xxxx:x::xxxx:xxx:xxxx")
         #expect(Self.redacted("deadfe80::1") == "deadxxxx::x")
         #expect(Self.redacted("ip:::ffff:10.0.0.1") == "ip:::xxxx:xx.x.x.x")
+        // Nine groups: the longest address in the run is masked, here the first eight.
+        #expect(Self.redacted("2001:db8:85a3:0:0:8a2e:370:7334:beef") == "xxxx:xxx:xxxx:x:x:xxxx:xxx:xxxx:beef")
         #expect(Self.kinds("ipv6:2001:db8:85a3:0:0:8a2e:370:7334") == [.ipv6Text])
     }
 
@@ -157,6 +159,14 @@ struct RedactorTests {
         let reply = "WING,192.168.1.71,Main, FOH,ngc-full,S12345,3.0"
         #expect(Self.redacted(reply) == "WING,xxx.xxx.x.xx,xxxxxxxxx,ngc-full,xxxxxx,3.0")
         #expect(Self.redacted("WING,10.0.0.2,A,B,C,wing-rack,S9\n") == "WING,xx.x.x.x,xxxxx,wing-rack,xx\n")
+    }
+
+    @Test("A WING serial is masked when the last field is empty, undotted or not a version, by masking the last two")
+    func wingReplyOddFirmware() {
+        #expect(Self.redacted("WING,192.168.1.71,Main,ngc-full,S12345,") == "WING,xxx.xxx.x.xx,xxxx,ngc-full,xxxxxx,")
+        #expect(Self.redacted("WING,192.168.1.71,Main,ngc-full,S12345,V3.0") == "WING,xxx.xxx.x.xx,xxxx,ngc-full,xxxxxx,xxxx")
+        #expect(Self.redacted("WING,192.168.1.71,Main,ngc-full,S12345,3") == "WING,xxx.xxx.x.xx,xxxx,ngc-full,xxxxxx,x")
+        #expect(Self.redacted("WING,192.168.1.71,A,B,ngc-full,S12345,,\n") == "WING,xxx.xxx.x.xx,xxx,ngc-full,xxxxxx,,\n")
     }
 
     @Test("A WING reply with a lowercase prefix, or with a letter glued to its front, is masked too")
@@ -344,6 +354,17 @@ struct RedactorTests {
         let raw = Redactor.capture(Self.oscBytes(address: Array(address.utf8), string: "Home WiFi"), context: .none)
         #expect(raw.droppedForPrivacy)
         #expect(raw.base64.isEmpty)
+    }
+
+    @Test("An OSC message whose address has no leading slash is still checked against the denylist, and dropped")
+    func capturedDeniedNoSlashAddress() {
+        let short = Self.oscBytes(address: Array("-prefs/é/ip".utf8), string: "Home WiFi")
+        #expect(Redactor.capture(short, context: .none).droppedForPrivacy)
+        let long = Self.oscBytes(address: Array(("-prefs/" + String(repeating: "a", count: 300)).utf8), string: "Home WiFi")
+        #expect(Redactor.capture(long, context: .none).droppedForPrivacy)
+        // A long text line that isn't OSC (no type tags after its NUL) is kept.
+        let line = Array(("note: " + String(repeating: "a", count: 300) + "/ip").utf8) + [0, 0, 0, 0] + Array("tail".utf8)
+        #expect(!Redactor.capture(line, context: .none).droppedForPrivacy)
     }
 
     @Test("Bytes that start like an OSC address but have no end to it are dropped, since they can't be checked")
