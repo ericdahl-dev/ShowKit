@@ -182,9 +182,18 @@ struct RedactorTests {
 
     @Test("Without a field that looks like a model, everything after the WING address is masked; spaces don't hide one")
     func wingReplyNoModel() {
-        #expect(Self.redacted("WING,192.168.1.71,My,Name,WING-RACK,S12345") == "WING,xxx.xxx.x.xx,xxxxxxxxxxxxxxxxxxxxxxxx")
+        #expect(Self.redacted("WING,192.168.1.71,My,Name,NGC-X,S12345") == "WING,xxx.xxx.x.xx,xxxxxxxxxxxxxxxxxxxx")
         #expect(Self.redacted("WING, 192.168.1.71, My, Name, ngc-full, S12345")
             == "WING, xxx.xxx.x.xx,xxxxxxxxx, ngc-full,xxxxxxx")
+    }
+
+    @Test("A WING model is one of the known codes in any case, so a name or a serial shaped like one isn't taken for it")
+    func wingReplyKnownModels() {
+        #expect(Self.redacted("WING,192.168.1.71,stage-left,WING-RACK,S12345,1.07")
+            == "WING,xxx.xxx.x.xx,xxxxxxxxxx,WING-RACK,xxxxxx,1.07")
+        #expect(Self.redacted("WING,192.168.1.71,Main,ngc-full,s-12345,1.07") == "WING,xxx.xxx.x.xx,xxxx,ngc-full,xxxxxxx,1.07")
+        #expect(Self.redacted("WING,10.0.0.2,FOH,wing-bk,S9,1.07") == "WING,xx.x.x.x,xxx,wing-bk,xx,1.07")
+        #expect(Self.redacted("WING,10.0.0.2,FOH,Wing-Compact,S9") == "WING,xx.x.x.x,xxx,Wing-Compact,xx")
     }
 
     @Test("A real WING reply keeps its model and firmware; a dotted field right after the model is the serial")
@@ -245,6 +254,18 @@ struct RedactorTests {
         #expect(try OSCMessage(decoding: masked) == OSCMessage("/mc/raw", [.int(49), .string("xx.xxx.x.x")]))
     }
 
+    @Test("Bytes that aren't OSC to their end are read as text: an address after a NUL is masked")
+    func notOSCAfterNUL() {
+        #expect(Self.redacted("A\010.1.2.3 is the mixer") == "A\0xx.x.x.x is the mixer")
+        #expect(Self.redacted("status: o\010.0.0.7 answered") == "status: o\0xx.x.x.x answered")
+        #expect(Self.redacted("ab\000:11:22:33:44:55 mac") == "ab\0xx:xx:xx:xx:xx:xx mac")
+        #expect(Self.redacted("/status\0,mixer at 192.168.1.5 mac 00:11:22:33:44:55\0")
+            == "/status\0,mixer at xxx.xxx.x.x mac xx:xx:xx:xx:xx:xx\0")
+        #expect(Self.redacted("OK\0192.168.1.5") == "OK\0xxx.xxx.x.x")
+        let midi: [UInt8] = [0xB0, 0x63, 0x00] + Array("10.0.0.5".utf8)
+        #expect(Redactor.redact(midi, context: .none).bytes == [0xB0, 0x63, 0x00] + Array("xx.x.x.x".utf8))
+    }
+
     @Test("An address in the OSC address itself is still masked")
     func addressInOSCAddress() throws {
         let masked = Redactor.redact(OSCMessage("/host/192.168.1.5", [.int(1)]).encoded(), context: .none).bytes
@@ -253,7 +274,7 @@ struct RedactorTests {
 
     @Test("Long runs of hex digits and colons are redacted in well under a second")
     func longRunsAreFast() {
-        for unit in ["a:", "ab:", "abcd:", "a"] {
+        for unit in ["a:", "ab:", "abcd:", "a", "1:", "::", "1.1.1.1:"] {
             let bytes = Array(String(repeating: unit, count: 32 * 1024 / unit.utf8.count).utf8)
             let clock = ContinuousClock()
             var count = 0

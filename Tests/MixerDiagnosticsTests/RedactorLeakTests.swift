@@ -44,7 +44,7 @@ struct RedactorLeakTests {
         Secret(value: value, offset: before.utf8.count, everyByte: everyByte)
     }
 
-    enum Kind: CaseIterable { case ipv4, ipv6, mac, wing, networkName }
+    enum Kind: CaseIterable { case ipv4, ipv6, mac, wing, networkName, afterNUL }
 
     // No x: masks are made of it, so a name or text of x would look like a leak.
     static let filler = Array("ghijklmnopqrstuvwyzGHIJKLMNOPQRSTUVWYZ ,;!?_()")
@@ -107,12 +107,15 @@ struct RedactorLeakTests {
             return Case(text: before + address + suffix(&rng), secrets: [secret(address, after: before)])
         case .wing:
             let words = (0..<Int.random(in: 1...3, using: &rng)).map { _ in "Q" + text(Int.random(in: 2...5, using: &rng), &rng) }
-            let name = words.joined(separator: [",", ", ", " "].randomElement(using: &rng)!)
-            let serial = "S" + (0..<Int.random(in: 5...10, using: &rng)).map { _ in
+            // Sometimes a name or a serial shaped like a model: only the known model codes anchor the reply.
+            let name = Int.random(in: 0..<4, using: &rng) == 0 ? "stage-left"
+                : words.joined(separator: [",", ", ", " "].randomElement(using: &rng)!)
+            let serial = (Int.random(in: 0..<4, using: &rng) == 0 ? "s-" : "S") + (0..<Int.random(in: 5...10, using: &rng)).map { _ in
                 String(Int.random(in: 0..<36, using: &rng), radix: 36).uppercased()
             }.joined()
-            // An uppercase model doesn't look like one, so every field after the address is masked.
-            let model = ["ngc-full", "wing-rack", "wing-compact", "WING-RACK"].randomElement(using: &rng)!
+            // The known models in any case, and one that isn't known, so every field after the address is masked.
+            let model = ["ngc-full", "wing-rack", "wing-compact", "wing-bk", "WING-RACK", "Wing-Compact", "ngc-x"]
+                .randomElement(using: &rng)!
             let digit = { (rng: inout SeededGenerator) in String(Int.random(in: 0...9, using: &rng)) }
             // A dotted version, none, an empty field, a V in front, no dot, or a version then an empty field; stray
             // empty or blank fields before or after the firmware.
@@ -126,6 +129,12 @@ struct RedactorLeakTests {
             return Case(text: beforeSerial + serial + firmware + "\n" + suffix(&rng), secrets: [
                 secret(name, after: before, everyByte: true), secret(serial, after: beforeSerial, everyByte: true),
             ])
+        case .afterNUL:
+            // A few bytes, a NUL, then an address in plain text: not OSC, so the address must be read as text.
+            let address = Bool.random(using: &rng) ? ipv4(&rng)
+                : (0..<6).map { _ in hexGroup(&rng, upper: upper, length: 2) }.joined(separator: ":")
+            let before = text(Int.random(in: 1...10, using: &rng), &rng) + "\0"
+            return Case(text: before + address + " " + suffix(&rng), secrets: [secret(address, after: before)])
         case .networkName:
             let name = text(Int.random(in: 2...12, using: &rng), &rng)
                 .replacingOccurrences(of: " ", with: Bool.random(using: &rng) ? " " : "-")
@@ -169,17 +178,19 @@ struct RedactorLeakTests {
                 for secret in Self.leaks(plain.bytes, base: 0, input) { failures.append("text: \(secret) in \(input.text)") }
             }
 
-            // An OSC string argument: it still decodes, and the string holds no secret.
-            let message = OSCMessage("/mc/raw", [.string(input.text)]).encoded()
-            let osc = Redactor.capture(message, context: input.context)
-            if !osc.droppedForPrivacy {
-                if osc.length != message.count { failures.append("osc length \(input.text)") }
-                if let decoded = try? OSCMessage(decoding: osc.bytes), decoded.address == "/mc/raw", decoded.arguments.count == 1,
-                   case .string = decoded.arguments[0] {
-                    // The string starts after "/mc/raw\0" and ",s\0\0".
-                    for secret in Self.leaks(osc.bytes, base: 12, input) { failures.append("osc: \(secret) in \(input.text)") }
-                } else {
-                    failures.append("osc doesn't decode: \(input.text)")
+            // An OSC string argument: it still decodes, and the string holds no secret. A NUL can't be in one.
+            if !text.contains(0) {
+                let message = OSCMessage("/mc/raw", [.string(input.text)]).encoded()
+                let osc = Redactor.capture(message, context: input.context)
+                if !osc.droppedForPrivacy {
+                    if osc.length != message.count { failures.append("osc length \(input.text)") }
+                    if let decoded = try? OSCMessage(decoding: osc.bytes), decoded.address == "/mc/raw", decoded.arguments.count == 1,
+                       case .string = decoded.arguments[0] {
+                        // The string starts after "/mc/raw\0" and ",s\0\0".
+                        for secret in Self.leaks(osc.bytes, base: 12, input) { failures.append("osc: \(secret) in \(input.text)") }
+                    } else {
+                        failures.append("osc doesn't decode: \(input.text)")
+                    }
                 }
             }
 
