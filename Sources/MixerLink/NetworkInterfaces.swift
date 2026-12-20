@@ -204,3 +204,17 @@ public struct ScanPlan: Equatable, Sendable {
         [NetworkInterface.Kind.wiredEthernet, .wifi, .other].flatMap { kind in items.filter { $0.interface.kind == kind } }
     }
 }
+
+extension ScanRange {
+    /// The single network Find Mixers searched before #92, kept for the deprecated `currentNetwork()`: en0 if it's up
+    /// and not loopback, else the first other "en" interface. Nil with no such network.
+    static func firstNetwork(from facts: [InterfaceFact]) -> ScanRange? {
+        let candidates = facts.compactMap { fact -> (name: String, range: ScanRange)? in
+            guard fact.flags.contains(.up), !fact.flags.contains(.loopback),
+                  let range = ScanRange(address: fact.address, netmask: fact.netmask) else { return nil }
+            return (fact.name, range)
+        }
+        // en0 is Wi-Fi on an iPhone and usually the built-in network on a Mac; other "en" interfaces are Ethernet.
+        return (candidates.first { $0.name == "en0" } ?? candidates.first { $0.name.hasPrefix("en") })?.range
+    }
+}

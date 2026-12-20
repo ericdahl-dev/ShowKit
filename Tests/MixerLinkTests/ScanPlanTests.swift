@@ -138,4 +138,22 @@ struct ScanPlanTests {
         let plan = ScanPlan.make(from: [], isIOS: true)
         #expect(plan.networks.isEmpty && plan.linkLocalOnly.isEmpty && plan.overBudget.isEmpty)
     }
+
+    @Test("The old single-network rule is kept for the deprecated currentNetwork(): en0 first, else the first other en interface")
+    func currentNetworkStillPrefersEn0() {
+        let en0 = fact("en0", "10.0.0.5", "255.255.255.0", .wifi)
+        let en2 = fact("en2", "192.168.1.20", "255.255.255.0", .wiredEthernet)
+        let lo0 = fact("lo0", "127.0.0.1", "255.0.0.0", .loopback, flags: [.up, .running, .loopback])
+        #expect(ScanRange.firstNetwork(from: [lo0, en2, en0]) == ScanRange(address: "10.0.0.5", netmask: "255.255.255.0"))
+        #expect(ScanRange.firstNetwork(from: [lo0, en2]) == ScanRange(address: "192.168.1.20", netmask: "255.255.255.0"))
+        #expect(ScanRange.firstNetwork(from: [lo0]) == nil)
+        // As before #92: an interface that is down doesn't count, one that is up but not running still does, and a
+        // 169.254 address is still a /22 around the device.
+        let en0Down = fact("en0", "10.0.0.5", "255.255.255.0", .wifi, flags: [])
+        #expect(ScanRange.firstNetwork(from: [en0Down, en2]) == ScanRange(address: "192.168.1.20", netmask: "255.255.255.0"))
+        let notRunning = fact("en0", "10.0.0.5", "255.255.255.0", .wifi, flags: [.up])
+        #expect(ScanRange.firstNetwork(from: [notRunning]) == ScanRange(address: "10.0.0.5", netmask: "255.255.255.0"))
+        let linkLocal = fact("en2", "169.254.7.9", "255.255.0.0", .wiredEthernet)
+        #expect(ScanRange.firstNetwork(from: [linkLocal])?.hosts.count == 1_021)
+    }
 }

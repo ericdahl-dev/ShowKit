@@ -101,31 +101,13 @@ public enum MixerScanner {
 
 extension ScanRange {
     /// The range around the device's own IPv4 network: Wi-Fi or Ethernet, the first that is up and not loopback.
-    /// Nil with no such network (Wi-Fi off, say).
-    public static func currentNetwork() -> ScanRange? {
-        var list: UnsafeMutablePointer<ifaddrs>?
-        guard getifaddrs(&list) == 0, let first = list else { return nil }
-        defer { freeifaddrs(list) }
-        var candidates: [(name: String, range: ScanRange)] = []
-        for entry in sequence(first: first, next: { $0.pointee.ifa_next }) {
-            let flags = Int32(entry.pointee.ifa_flags)
-            guard flags & IFF_UP != 0, flags & IFF_LOOPBACK == 0,
-                  let address = entry.pointee.ifa_addr, address.pointee.sa_family == sa_family_t(AF_INET),
-                  let netmask = entry.pointee.ifa_netmask,
-                  let range = ScanRange(address: text(address), netmask: text(netmask)) else { continue }
-            candidates.append((String(cString: entry.pointee.ifa_name), range))
-        }
-        // en0 is Wi-Fi on an iPhone and usually the built-in network on a Mac; other "en" interfaces are Ethernet.
-        return (candidates.first { $0.name == "en0" } ?? candidates.first { $0.name.hasPrefix("en") })?.range
-    }
+    /// Nil with no such network (Wi-Fi off, say). It searches one network only: a mixer on a second one (USB Ethernet
+    /// next to Wi-Fi) is never found.
+    @available(*, deprecated, message: "Use ScanPlan.current() to search every network (#92)")
+    public static func currentNetwork() -> ScanRange? { firstSystemNetwork() }
 
-    private static func text(_ address: UnsafeMutablePointer<sockaddr>) -> String {
-        address.withMemoryRebound(to: sockaddr_in.self, capacity: 1) {
-            var addr = $0.pointee.sin_addr
-            var text = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
-            inet_ntop(AF_INET, &addr, &text, socklen_t(INET_ADDRSTRLEN))
-            return String(cString: text)
-        }
-    }
+    /// `currentNetwork()` without the deprecation, for `MixerSession`'s old initializer.
+    @usableFromInline
+    static func firstSystemNetwork() -> ScanRange? { firstNetwork(from: SystemNetworkInterfaces.addressFacts()) }
 }
 #endif
