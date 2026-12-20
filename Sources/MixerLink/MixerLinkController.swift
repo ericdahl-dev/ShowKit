@@ -46,6 +46,10 @@ public final class MixerLinkController {
     public var host: String? { identity != nil ? connectedHost : nil }
     @ObservationIgnored private var connectedHost: String?
 
+    /// The network interface the Link was asked to use ("en2"), while it is up; nil when it wasn't given one (#92).
+    public var interfaceName: String? { identity != nil ? connectedInterfaceName : nil }
+    @ObservationIgnored private var connectedInterfaceName: String?
+
     @ObservationIgnored private var driver: (any MixerDriver)?
     @ObservationIgnored private let timeout: Duration
     @ObservationIgnored private let renewEvery: Duration
@@ -70,11 +74,12 @@ public final class MixerLinkController {
     }
 
     /// Connects to the Mixer at `address` ("10.0.0.20" or "10.0.0.20:10024") and reads its Sources. With no port,
-    /// the default driver tries the X-Air's and the X32's.
+    /// the default driver tries the X-Air's and the X32's. `interfaceName` is the network the Mixer was found on, when
+    /// Find Mixers found it (#92); nil for an address typed or remembered.
     ///
     /// `usbChannelCount` is what the Ready device sends. With nothing Ready (0), as many Sources
     /// are read as the identified Mixer sends over USB, if its driver knows.
-    public func connect(to address: String, usbChannelCount: Int) async {
+    public func connect(to address: String, interfaceName: String? = nil, usbChannelCount: Int) async {
         liveTasks.forEach { $0.cancel() }
         liveTasks = []
         driver = nil
@@ -82,13 +87,15 @@ public final class MixerLinkController {
         pendingUSBChannelCount = nil
         connects += 1
         let connect = connects
-        guard let endpoint = MixerEndpoint(parsing: address) else {
+        guard var endpoint = MixerEndpoint(parsing: address) else {
             sources = []
             status = .down(.invalidAddress(address))
             return
         }
+        endpoint.interfaceName = interfaceName
         status = .connecting(host: endpoint.host)
         connectedHost = endpoint.host
+        connectedInterfaceName = interfaceName
         sources = []
         let driver = makeDriver(endpoint, timeout)
         do throws(MixerLinkProblem) {
