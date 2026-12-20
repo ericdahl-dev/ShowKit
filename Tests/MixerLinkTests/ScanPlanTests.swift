@@ -1,0 +1,141 @@
+@testable import MixerLink
+import Testing
+
+/// Find Mixers searches every connected network (#92): which interfaces count, how each is labeled, link-local
+/// networks reported instead of scanned, and the budget. Pure, so it runs on Linux and macOS, with the interface list
+/// passed in rather than read from the machine running the tests.
+@Suite("Scan plan")
+struct ScanPlanTests {
+    /// An IPv4 interface that is up and running, as `getifaddrs` and NWPathMonitor would report it.
+    func fact(_ name: String, _ address: String, _ netmask: String = "255.255.255.0",
+              _ pathType: InterfaceFact.PathType? = .wiredEthernet,
+              flags: InterfaceFact.Flags = [.up, .running]) -> InterfaceFact {
+        InterfaceFact(name: name, address: address, netmask: netmask, flags: flags, pathType: pathType)
+    }
+
+    @Test("Wi-Fi and USB Ethernet are both scanned, the wired network first")
+    func wifiAndUSBEthernetAreBothScanned() {
+        let plan = ScanPlan.make(from: [fact("en0", "10.0.0.5", "255.255.255.0", .wifi),
+                                        fact("en2", "192.168.1.20", "255.255.255.0", .wiredEthernet)], isIOS: true)
+        #expect(plan.networks.map(\.interface.name) == ["en2", "en0"])
+        #expect(plan.networks.map(\.interface.label) == ["USB Ethernet", "Wi-Fi"])
+        #expect(plan.networks.map(\.interface.kind) == [.wiredEthernet, .wifi])
+        #expect(plan.networks[0].range == ScanRange(address: "192.168.1.20", netmask: "255.255.255.0"))
+        #expect(plan.networks[1].range == ScanRange(address: "10.0.0.5", netmask: "255.255.255.0"))
+        #expect(plan.linkLocalOnly.isEmpty)
+        #expect(plan.overBudget.isEmpty)
+    }
+
+    @Test("Two networks on the same range stay two: the same addresses, asked on each interface")
+    func overlappingRangesStaySeparate() {
+        let plan = ScanPlan.make(from: [fact("en0", "192.168.1.23", "255.255.255.0", .wifi),
+                                        fact("en2", "192.168.1.40", "255.255.255.0", .wiredEthernet)], isIOS: true)
+        #expect(plan.networks.count == 2)
+        #expect(Set(plan.networks.map(\.interface.name)) == ["en0", "en2"])
+        #expect(plan.networks.allSatisfy { $0.range.hosts.contains("192.168.1.1") })
+    }
+
+    @Test("Loopback, point-to-point (VPN, cellular) and cellular interfaces are left out")
+    func loopbackPointToPointAndCellularAreLeftOut() {
+        let plan = ScanPlan.make(from: [
+            fact("lo0", "127.0.0.1", "255.0.0.0", .loopback, flags: [.up, .running, .loopback]),
+            fact("utun3", "10.8.0.2", "255.255.255.0", .other, flags: [.up, .running, .pointToPoint]),
+            fact("pdp_ip0", "10.120.4.9", "255.255.255.0", nil, flags: [.up, .running, .pointToPoint]),
+            fact("en9", "10.64.0.2", "255.255.255.0", .cellular),
+        ], isIOS: true)
+        #expect(plan.networks.isEmpty)
+        #expect(plan.linkLocalOnly.isEmpty)
+        #expect(plan.overBudget.isEmpty)
+    }
+
+    @Test("An interface that is up but not running (an adapter with its cable out) is left out")
+    func notRunningIsLeftOut() {
+        let plan = ScanPlan.make(from: [fact("en2", "192.168.1.20", "255.255.255.0", .wiredEthernet, flags: [.up]),
+                                        fact("en3", "192.168.2.20", "255.255.255.0", .wiredEthernet, flags: [.running])],
+                                 isIOS: true)
+        #expect(plan.networks.isEmpty)
+    }
+
+    @Test("A bridge (Internet Sharing, a VM, the Personal Hotspot) is left out")
+    func bridgeIsLeftOut() {
+        let plan = ScanPlan.make(from: [fact("bridge100", "192.168.2.1", "255.255.255.0", .other)], isIOS: false)
+        #expect(plan.networks.isEmpty)
+    }
+
+    @Test("An en interface NWPathMonitor doesn't list is kept as \"Other network\"; anything else unlisted is left out")
+    func unlistedEnInterfaceIsOtherNetwork() {
+        let plan = ScanPlan.make(from: [fact("en5", "172.16.0.9", "255.255.255.0", nil),
+                                        fact("vmnet8", "172.16.9.1", "255.255.255.0", nil)], isIOS: true)
+        #expect(plan.networks.map(\.interface.name) == ["en5"])
+        #expect(plan.networks.first?.interface.label == "Other network")
+        #expect(plan.networks.first?.interface.kind == .other)
+    }
+
+    @Test("A network with only a self-assigned 169.254 address is reported, never scanned")
+    func linkLocalIsReportedNotScanned() {
+        let plan = ScanPlan.make(from: [fact("en0", "10.0.0.5", "255.255.255.0", .wifi),
+                                        fact("en2", "169.254.7.9", "255.255.0.0", .wiredEthernet)], isIOS: true)
+        #expect(plan.networks.map(\.interface.name) == ["en0"])
+        #expect(plan.linkLocalOnly.map(\.name) == ["en2"])
+        #expect(plan.linkLocalOnly.first?.isLinkLocal == true)
+        #expect(plan.linkLocalOnly.first?.label == "USB Ethernet")
+    }
+
+    @Test("A network with a usable address and a 169.254 one is scanned on the usable one, with no note")
+    func usableAddressBeatsLinkLocal() {
+        let plan = ScanPlan.make(from: [fact("en2", "169.254.7.9", "255.255.0.0", .wiredEthernet),
+                                        fact("en2", "192.168.1.20", "255.255.255.0", .wiredEthernet)], isIOS: true)
+        #expect(plan.networks.map(\.interface.address) == ["192.168.1.20"])
+        #expect(plan.linkLocalOnly.isEmpty)
+    }
+
+    @Test("The note for a link-local network says a router or switch with DHCP is needed, in the network's own name")
+    func noUsableAddressNote() {
+        let iOS = ScanPlan.make(from: [fact("en2", "169.254.7.9", "255.255.0.0", .wiredEthernet),
+                                       fact("en0", "169.254.30.1", "255.255.0.0", .wifi)], isIOS: true)
+        #expect(iOS.linkLocalOnly.map(\.noUsableAddressNote) == [
+            "USB Ethernet has no usable address. Connect the mixer through a router or switch that hands out addresses.",
+            "Wi-Fi has no usable address. Connect the mixer through a router or switch that hands out addresses.",
+        ])
+        let mac = ScanPlan.make(from: [fact("en7", "169.254.7.9", "255.255.0.0", .wiredEthernet)], isIOS: false)
+        #expect(mac.linkLocalOnly.map(\.noUsableAddressNote) == [
+            "Ethernet has no usable address. Connect the mixer through a router or switch that hands out addresses.",
+        ])
+    }
+
+    @Test("At most four networks, wired first; at most 2,048 addresses, the rest reported as over the budget")
+    func budgetKeepsWiredFirst() {
+        let five = ScanPlan.make(from: [
+            fact("en0", "10.0.0.5", "255.255.255.0", .wifi),
+            fact("en5", "10.0.5.5", "255.255.255.0", nil),
+            fact("en2", "10.0.2.5", "255.255.255.0", .wiredEthernet),
+            fact("en3", "10.0.3.5", "255.255.255.0", .wiredEthernet),
+            fact("en4", "10.0.4.5", "255.255.255.0", .wiredEthernet),
+        ], isIOS: false)
+        #expect(five.networks.map(\.interface.name) == ["en2", "en3", "en4", "en0"])
+        #expect(five.overBudget.map(\.name) == ["en5"])
+
+        // A /22 is 1,021 addresses besides the device's own: two fit in 2,048, a third doesn't.
+        let three = ScanPlan.make(from: [
+            fact("en0", "10.1.0.5", "255.255.252.0", .wifi),
+            fact("en2", "10.2.0.5", "255.255.252.0", .wiredEthernet),
+            fact("en3", "10.3.0.5", "255.255.252.0", .wiredEthernet),
+        ], isIOS: true)
+        #expect(three.networks.map(\.interface.name) == ["en2", "en3"])
+        #expect(three.networks.reduce(0) { $0 + $1.range.hosts.count } <= 2_048)
+        #expect(three.overBudget.map(\.name) == ["en0"])
+    }
+
+    @Test("Wired Ethernet is \"USB Ethernet\" on an iPhone or iPad and \"Ethernet\" on a Mac; Wi-Fi is \"Wi-Fi\" on both")
+    func labelsPerPlatform() {
+        let facts = [fact("en0", "10.0.0.5", "255.255.255.0", .wifi), fact("en2", "192.168.1.20", "255.255.255.0", .wiredEthernet)]
+        #expect(ScanPlan.make(from: facts, isIOS: true).networks.map(\.interface.label) == ["USB Ethernet", "Wi-Fi"])
+        #expect(ScanPlan.make(from: facts, isIOS: false).networks.map(\.interface.label) == ["Ethernet", "Wi-Fi"])
+    }
+
+    @Test("No usable network: an empty plan, with nothing to report")
+    func noNetwork() {
+        let plan = ScanPlan.make(from: [], isIOS: true)
+        #expect(plan.networks.isEmpty && plan.linkLocalOnly.isEmpty && plan.overBudget.isEmpty)
+    }
+}
