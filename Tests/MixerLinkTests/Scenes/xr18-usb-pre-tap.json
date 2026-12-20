@@ -1,0 +1,99 @@
+{
+  "family": "xair",
+  "about": "The right inputs at another tap (ShowRecorder #1400): every USB Channel carries its own input, as on the standard routing, but at the PRE tap instead of AIN: after the preamp, gate, EQ and compressor, still before the fader and not following the mute. It records fine; the routing check shows a note, not a problem.",
+  "network_name": "FOH-XR18",
+  "model": "XR18",
+  "firmware": "1.26",
+  "usb_routing": [
+    {
+      "usb": 1,
+      "source": 0,
+      "tap": 8
+    },
+    {
+      "usb": 2,
+      "source": 1,
+      "tap": 8
+    },
+    {
+      "usb": 3,
+      "source": 2,
+      "tap": 8
+    },
+    {
+      "usb": 4,
+      "source": 3,
+      "tap": 8
+    },
+    {
+      "usb": 5,
+      "source": 4,
+      "tap": 8
+    },
+    {
+      "usb": 6,
+      "source": 5,
+      "tap": 8
+    },
+    {
+      "usb": 7,
+      "source": 6,
+      "tap": 8
+    },
+    {
+      "usb": 8,
+      "source": 7,
+      "tap": 8
+    },
+    {
+      "usb": 9,
+      "source": 8,
+      "tap": 8
+    },
+    {
+      "usb": 10,
+      "source": 9,
+      "tap": 8
+    },
+    {
+      "usb": 11,
+      "source": 10,
+      "tap": 8
+    },
+    {
+      "usb": 12,
+      "source": 11,
+      "tap": 8
+    },
+    {
+      "usb": 13,
+      "source": 12,
+      "tap": 8
+    },
+    {
+      "usb": 14,
+      "source": 13,
+      "tap": 8
+    },
+    {
+      "usb": 15,
+      "source": 14,
+      "tap": 8
+    },
+    {
+      "usb": 16,
+      "source": 15,
+      "tap": 8
+    },
+    {
+      "usb": 17,
+      "source": 16,
+      "tap": 8
+    },
+    {
+      "usb": 18,
+      "source": 17,
+      "tap": 8
+    }
+  ]
+}
