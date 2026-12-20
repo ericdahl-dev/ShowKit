@@ -83,6 +83,8 @@ public struct TelemetryFirmware: Equatable, Hashable, Sendable {
 }
 
 enum TelemetryText {
-    /// What is trimmed from a reported field: spaces, line breaks and the NULs that pad OSC strings.
-    static let padding = CharacterSet(charactersIn: "\0").union(.whitespacesAndNewlines)
+    /// What is trimmed from a reported field: ASCII spaces, tabs and line breaks, and the NULs that pad OSC strings.
+    /// Spelled out, not `.whitespacesAndNewlines`, which differs between Apple's Foundation and Linux's (Linux's
+    /// counts a zero-width space), so a field is read the same on every platform.
+    static let padding = CharacterSet(charactersIn: " \t\r\n\0")
 }
