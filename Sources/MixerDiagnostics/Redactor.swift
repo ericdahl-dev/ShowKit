@@ -71,10 +71,10 @@ public enum Redactor {
         return (output, merged(matches))
     }
 
-    /// Redacted bytes for the report: dropped whole when the address (given, or read from the front of an OSC message)
-    /// is on the privacy denylist, or when the bytes start like an OSC address (with `/`) whose end can't be found;
-    /// otherwise masked, then cut to `limit` bytes. Masking comes before the cut, so an address the cut runs through is
-    /// already masked.
+    /// Redacted bytes for the report: dropped whole when the address (given, or read from the front of an OSC message,
+    /// with or without a slash) is on the privacy denylist, or when the bytes start like an OSC address (with `/`) whose
+    /// end can't be found; otherwise masked, then cut to `limit` bytes. Masking comes before the cut, so an address the
+    /// cut runs through is already masked.
     ///
     /// Pass whole lines or whole messages, never a partial read from a TCP stream: the patterns and the denylist see
     /// only the bytes they're given, so a Soundcraft Ui `SETS^settings.wifi.pass` read apart from its `^hunter2` line
@@ -82,7 +82,7 @@ public enum Redactor {
     public static func capture(_ bytes: [UInt8], address: String? = nil, context: RedactionContext, limit: Int = .max) -> RawBytes {
         let deniedAddress = address.map { PrivacyDenylist.isDenied($0) } ?? false
         let deniedMessage = oscAddress(at: bytes).map { PrivacyDenylist.isDenied(oscAddress: $0) } ?? false
-        if deniedAddress || deniedMessage || slashAddressIsDeniedOrUnreadable(bytes) {
+        if deniedAddress || deniedMessage || oscAddressIsDeniedOrUnreadable(bytes) {
             return RawBytes(base64: "", length: 0, originalLength: bytes.count, droppedForPrivacy: true)
         }
         let (masked, redactions) = redact(bytes, context: context)
@@ -204,34 +204,56 @@ public enum Redactor {
             if start + 1 < end, bytes[start] == colon, bytes[start + 1] != colon { start += 1 }
             while end > start, bytes[end - 1] == dot { end -= 1 }
             if end - 1 > start, bytes[end - 1] == colon, bytes[end - 2] != colon { end -= 1 }
-            if let found = ipv6Start(bytes, start: start, end: end) {
-                matches.append(Redaction(offset: found, length: end - found, kind: .ipv6Text))
+            for found in ipv6Ranges(bytes, start: start, end: end) {
+                matches.append(Redaction(offset: found.lowerBound, length: found.count, kind: .ipv6Text))
             }
         }
         return matches
     }
 
-    /// The longest IPv6 address within `start..<end` that ends at `end`: the whole run, or one starting just after an
-    /// interior colon, or up to 4 hex digits before a colon (a group whose front is a label's last letters), or at a `::`
-    /// just after a label's colon. An address is at most 45 characters, so only starts that near the end are tried.
-    private static func ipv6Start(_ bytes: [UInt8], start: Int, end: Int) -> Int? {
-        if isIPv6(Array(bytes[start..<end])) { return start }
-        guard end - start > 2 else { return nil }
-        for candidate in max(start + 1, end - 45)..<end where isHex(bytes[candidate]) || bytes[candidate] == colon {
-            if bytes[candidate] == colon {
-                // The `::` that starts an address, after a label's colon (`ip:::1`).
-                if candidate + 1 < end, bytes[candidate + 1] == colon, bytes[candidate - 1] == colon,
-                   isIPv6(Array(bytes[candidate..<end])) { return candidate }
-                continue
-            }
-            let afterColon = bytes[candidate - 1] == colon
-            var groupEnd = candidate
-            while groupEnd < end, isHex(bytes[groupEnd]) { groupEnd += 1 }
-            let insideGroup = !afterColon && groupEnd - candidate <= 4 && groupEnd < end && bytes[groupEnd] == colon
-            guard afterColon || insideGroup else { continue }
-            if isIPv6(Array(bytes[candidate..<end])) { return candidate }
+    /// The IPv6 addresses within the run `start..<end`: the whole run when it is one; otherwise every span that is an
+    /// address, joined where they overlap. A span starts at the run's start, just after a colon, up to 4 hex digits
+    /// before a colon (a group whose front is a label's last letters), or at a `::` just after a label's colon, and ends
+    /// at the run's end or just before a colon. When a label glued to the front makes nine groups (`mac:9:0:…:e9`),
+    /// either eight could be the address, so both are masked: the union leans toward masking, and can take a label's
+    /// last hex digits with it (`ipv6:` becomes `ipvx:`). An address is at most 45 characters, so only spans that short
+    /// are tried.
+    private static func ipv6Ranges(_ bytes: [UInt8], start: Int, end: Int) -> [Range<Int>] {
+        if isIPv6(Array(bytes[start..<end])) { return [start..<end] }
+        guard end - start > 2 else { return [] }
+        var ends = [end]
+        for index in stride(from: end - 1, to: start, by: -1) where bytes[index] == colon && isHex(bytes[index - 1]) {
+            ends.append(index)
         }
-        return nil
+        var ranges: [Range<Int>] = []
+        for candidate in start..<end where isStart(bytes, candidate, run: start..<end) {
+            // The longest address from this start; a shorter one from it lies inside.
+            for candidateEnd in ends where candidateEnd > candidate && candidateEnd - candidate <= 45 {
+                if isIPv6(Array(bytes[candidate..<candidateEnd])) {
+                    if let last = ranges.last, last.upperBound >= candidate {
+                        ranges[ranges.count - 1] = last.lowerBound..<max(last.upperBound, candidateEnd)
+                    } else {
+                        ranges.append(candidate..<candidateEnd)
+                    }
+                    break
+                }
+            }
+        }
+        return ranges
+    }
+
+    /// Whether an IPv6 address may start at `index` in a run of hex digits, colons and dots: at the run's start, just
+    /// after a colon, up to 4 hex digits before a colon, or at a `::` just after a label's colon (`ip:::1`).
+    private static func isStart(_ bytes: [UInt8], _ index: Int, run: Range<Int>) -> Bool {
+        if index == run.lowerBound { return true }
+        if bytes[index] == colon {
+            return index + 1 < run.upperBound && bytes[index + 1] == colon && bytes[index - 1] == colon
+        }
+        guard isHex(bytes[index]) else { return false }
+        if bytes[index - 1] == colon { return true }
+        var groupEnd = index
+        while groupEnd < run.upperBound, isHex(bytes[groupEnd]) { groupEnd += 1 }
+        return groupEnd - index <= 4 && groupEnd < run.upperBound && bytes[groupEnd] == colon
     }
 
     static func isIPv6(_ run: [UInt8]) -> Bool {
@@ -318,11 +340,13 @@ public enum Redactor {
     // MARK: Replies and values
 
     /// The WING identity reply, `WING,<ip>,<name>,<model>,<serial>,<fw>` (the prefix in any case, and even with a letter
-    /// glued to its front, leaning toward masking): the name and the
+    /// glued to its front, leaning toward masking: so `wing,` inside an ordinary word, as in `Showing, 3 items, ok`, masks
+    /// the fields after it too, on purpose): the name and the
     /// serial are masked whole (the address is the IPv4 pattern's). The reply ends at a line end, a NUL or the end of
-    /// the bytes. The name may hold commas, so the fields are counted from the right: the firmware last, when the last
-    /// field looks like a version (a digit first, and a dot), then the serial, then the model; the name is everything
-    /// between the address and the model, commas and all.
+    /// the bytes. The name may hold commas, so the fields are counted from the right, after any empty fields at the end:
+    /// the firmware last, when the last field looks like a version (a digit first, and a dot), then the serial, then the
+    /// model; the name is everything between the address and the model, commas and all. Without such a version, when the
+    /// field before the last doesn't look like a model, the last two fields are both masked as the serial.
     static func wingIdentityMatches(_ bytes: [UInt8]) -> [Redaction] {
         let prefix = Array("wing,".utf8)
         let lowered = bytes.map(lowercased)
@@ -339,11 +363,19 @@ public enum Redactor {
                 fieldStart = index + 1
             }
             fields.append(fieldStart..<replyEnd)
+            while fields.count > 1, fields[fields.count - 1].isEmpty { fields.removeLast() }
             let hasFirmware = fields.count >= 3 && looksLikeVersion(bytes[fields[fields.count - 1]])
             // Name, model and serial: the fields after the address and before any firmware.
             let middle = Array(fields[1..<(hasFirmware ? fields.count - 1 : fields.count)])
             var name = middle.indices
-            if middle.count >= 3 {
+            if !hasFirmware, middle.count >= 4, !looksLikeModel(bytes[middle[middle.count - 2]]) {
+                // The last field may be a firmware that doesn't look like one (V3.0, 3), or the serial: both are masked,
+                // and the model comes before them.
+                for field in middle.suffix(2) where !field.isEmpty {
+                    matches.append(Redaction(offset: field.lowerBound, length: field.count, kind: .serial))
+                }
+                name = 0..<(middle.count - 3)
+            } else if middle.count >= 3 {
                 if !middle[middle.count - 1].isEmpty {
                     matches.append(Redaction(offset: middle[middle.count - 1].lowerBound, length: middle[middle.count - 1].count,
                                              kind: .serial))
@@ -363,6 +395,13 @@ public enum Redactor {
             start = replyEnd
         }
         return matches
+    }
+
+    /// Whether a field looks like a WING model such as `ngc-full` or `wing-rack`: a lowercase letter first, then
+    /// lowercase letters, digits and at least one dash.
+    private static func looksLikeModel(_ field: ArraySlice<UInt8>) -> Bool {
+        guard let first = field.first, (0x61...0x7a).contains(first), field.contains(UInt8(ascii: "-")) else { return false }
+        return field.allSatisfy { (0x61...0x7a).contains($0) || isDigit($0) || $0 == UInt8(ascii: "-") }
     }
 
     /// Whether a field looks like a firmware version: a digit first, and at least one dot.
@@ -494,17 +533,25 @@ public enum Redactor {
         return String(decoding: address, as: UTF8.self)
     }
 
-    /// The most bytes read for an OSC address that starts with `/`: 32 KiB, the largest OSC packet the raw decoders read.
+    /// The most bytes read for an OSC address: 32 KiB, the largest OSC packet the raw decoders read.
     static let maxOSCAddressBytes = 32 * 1024
 
-    /// Whether bytes that start with `/` hold a denied OSC address, read up to the first NUL within
-    /// `maxOSCAddressBytes` and decoded with invalid UTF-8 replaced, so an address that isn't ASCII, or is long, is
-    /// checked too. True as well when no NUL ends the address, since it can't be checked. False for bytes that don't
-    /// start with `/`.
-    static func slashAddressIsDeniedOrUnreadable(_ bytes: [UInt8]) -> Bool {
-        guard bytes.first == UInt8(ascii: "/") else { return false }
-        guard let end = bytes.prefix(maxOSCAddressBytes).firstIndex(of: 0) else { return true }
-        return PrivacyDenylist.isDenied(oscAddress: String(decoding: bytes[..<end], as: UTF8.self))
+    /// Whether the bytes hold a denied OSC address at their front, read up to the first NUL within `maxOSCAddressBytes`
+    /// and decoded with invalid UTF-8 replaced, so an address that isn't ASCII, or is long, is checked too:
+    /// - Starting with `/`: always read as an address, and true when no NUL ends it, since it can't be checked.
+    /// - Without a slash (`-prefs/…`, `node`): read as an address only when an OSC type-tag string (a comma) follows its
+    ///   zero padding, so a text line that merely holds a NUL is kept.
+    /// - A bundle (`#`) is left to the bundle check.
+    static func oscAddressIsDeniedOrUnreadable(_ bytes: [UInt8]) -> Bool {
+        guard let first = bytes.first, first != UInt8(ascii: "#") else { return false }
+        let nul = bytes.prefix(maxOSCAddressBytes).firstIndex(of: 0)
+        if first != UInt8(ascii: "/") {
+            guard let nul, nul > 0 else { return false }
+            let tags = (nul + 4) / 4 * 4
+            guard tags < bytes.count, bytes[tags] == UInt8(ascii: ","), bytes[nul..<tags].allSatisfy({ $0 == 0 }) else { return false }
+        }
+        guard let nul else { return true }
+        return PrivacyDenylist.isDenied(oscAddress: String(decoding: bytes[..<nul], as: UTF8.self))
     }
 
     private static func firstIndex(of pattern: [UInt8], in bytes: [UInt8], from start: Int) -> Int? {
