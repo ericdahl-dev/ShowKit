@@ -102,8 +102,8 @@ public final class MixerSession {
         }
     }
 
-    /// Told of mixer_link_connected once per connection, with the Mixer family only (ADR 0007, #1026). Main actor
-    /// only; the app sends it on.
+    /// Told of mixer_link_connected once per connection, with the Mixer family, model and firmware (ADR 0007, #1026,
+    /// #97). Main actor only; the app sends it on. Does nothing until the app sets it.
     @ObservationIgnored public var sendEvent: (TelemetryEvent) -> Void = { _ in }
 
     /// The Mixer family of the Ready input; nil when it isn't a Mixer ShowRecorder links to, or nothing is Ready.
