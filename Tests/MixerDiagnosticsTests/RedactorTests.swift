@@ -95,12 +95,15 @@ struct RedactorTests {
 
     @Test("A full or compressed IPv6 address after a label ending in a hex character is masked")
     func ipv6AfterHexLabel() {
-        #expect(Self.redacted("ipv6:2001:db8:85a3:0:0:8a2e:370:7334") == "ipv6:xxxx:xxx:xxxx:x:x:xxxx:xxx:xxxx")
-        #expect(Self.redacted("ipv6:2001:db8:85a3:1::8a2e:370:7334") == "ipv6:xxxx:xxx:xxxx:x::xxxx:xxx:xxxx")
+        // The label's 6 could be the address's first group, so it is masked too.
+        #expect(Self.redacted("ipv6:2001:db8:85a3:0:0:8a2e:370:7334") == "ipvx:xxxx:xxx:xxxx:x:x:xxxx:xxx:xxxx")
+        #expect(Self.redacted("ipv6:2001:db8:85a3:1::8a2e:370:7334") == "ipvx:xxxx:xxx:xxxx:x::xxxx:xxx:xxxx")
         #expect(Self.redacted("deadfe80::1") == "deadxxxx::x")
         #expect(Self.redacted("ip:::ffff:10.0.0.1") == "ip:::xxxx:xx.x.x.x")
-        // Nine groups: the longest address in the run is masked, here the first eight.
-        #expect(Self.redacted("2001:db8:85a3:0:0:8a2e:370:7334:beef") == "xxxx:xxx:xxxx:x:x:xxxx:xxx:xxxx:beef")
+        // Nine groups: either eight could be the address, so every group that is part of an address is masked.
+        #expect(Self.redacted("2001:db8:85a3:0:0:8a2e:370:7334:beef") == "xxxx:xxx:xxxx:x:x:xxxx:xxx:xxxx:xxxx")
+        #expect(Self.redacted("mac:9:0:8333:60:969:66:9543:e9") == "mxx:x:x:xxxx:xx:xxx:xx:xxxx:xx")
+        #expect(Self.redacted("abcd:1:2:3:4:5:6:7:8") == "xxxx:x:x:x:x:x:x:x:x")
         #expect(Self.kinds("ipv6:2001:db8:85a3:0:0:8a2e:370:7334") == [.ipv6Text])
     }
 
