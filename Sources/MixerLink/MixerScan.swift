@@ -2,38 +2,6 @@
 import Foundation
 import OSC
 
-/// The addresses Find mixers asks (#289): every host on the device's own IPv4 network, except the device, and at
-/// most a /22.
-public struct ScanRange: Equatable, Sendable {
-    public let hosts: [String]
-
-    /// - Parameters:
-    ///   - address: the device's own IPv4 address, such as "192.168.1.23".
-    ///   - netmask: its network's mask, such as "255.255.255.0".
-    public init?(address: String, netmask: String) {
-        guard let own = Self.parse(address), let netmask = Self.parse(netmask) else { return nil }
-        // A network bigger than a /22 is scanned only in the /22 around the device, to keep it to a few seconds.
-        let mask = netmask | Self.widestScanMask
-        let network = own & mask
-        let broadcast = network | ~mask
-        guard broadcast > network + 1 else { return nil }
-        hosts = ((network + 1)..<broadcast).filter { $0 != own }.map(Self.format)
-    }
-
-    /// A /22: at most 1,022 addresses.
-    static let widestScanMask: UInt32 = 0xFFFF_FC00
-
-    static func parse(_ text: String) -> UInt32? {
-        let parts = text.split(separator: ".").compactMap { UInt8($0) }
-        guard parts.count == 4 else { return nil }
-        return parts.reduce(0) { $0 << 8 | UInt32($1) }
-    }
-
-    static func format(_ value: UInt32) -> String {
-        (0..<4).reversed().map { String(value >> ($0 * 8) & 0xFF) }.joined(separator: ".")
-    }
-}
-
 /// A mixer that answered Find mixers.
 public struct FoundMixer: Equatable, Sendable {
     /// Its IPv4 address, as the Mixer Link takes it.
