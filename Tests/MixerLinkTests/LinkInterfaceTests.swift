@@ -87,10 +87,10 @@ struct LinkInterfaceTests {
     @MainActor
     func listedInterfaceIsReported() async {
         let seen = Seen()
-        let link = MixerLinkController(listsInterface: { $0 == "en2" }) { endpoint, _ in
+        let link = MixerLinkController(makeDriver: { endpoint, _ in
             seen.add(endpoint)
             return FakeMixerDriver()
-        }
+        }, listsInterface: { $0 == "en2" })
 
         await link.connect(to: "10.0.0.20", interfaceName: "en2", usbChannelCount: 0)
 
@@ -102,10 +102,10 @@ struct LinkInterfaceTests {
     @MainActor
     func unlistedInterfaceIsNotReported() async {
         let seen = Seen()
-        let link = MixerLinkController(listsInterface: { _ in false }) { endpoint, _ in
+        let link = MixerLinkController(makeDriver: { endpoint, _ in
             seen.add(endpoint)
             return FakeMixerDriver()
-        }
+        }, listsInterface: { _ in false })
 
         await link.connect(to: "10.0.0.20", interfaceName: "en2", usbChannelCount: 0)
 

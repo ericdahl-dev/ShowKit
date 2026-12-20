@@ -583,8 +583,8 @@ struct MixerSessionTests {
                  endpoints: Endpoints = Endpoints(), scans: Counter = Counter(),
                  listsInterface: Bool = true) -> (MixerSession, MixerLinkController) {
         let driver = FakeMixerDriver(gainControl: StubGainControl())
-        let link = MixerLinkController(listsInterface: { _ in listsInterface },
-                                       makeDriver: { endpoint, _ in endpoints.add(endpoint); return driver })
+        let link = MixerLinkController(makeDriver: { endpoint, _ in endpoints.add(endpoint); return driver },
+                                       listsInterface: { _ in listsInterface })
         let store = UserDefaults(suiteName: "MixerSessionTests-\(UUID().uuidString)")!
         if let address { store.set(address, forKey: "mixerAddress") }
         let session = MixerSession(link: link, store: store, plan: { plan }, scan: { searched in
@@ -711,8 +711,8 @@ struct MixerSessionTests {
         var band = FakeMixerDriver.State()
         band.identity = bandName
         let drivers = ["10.0.0.40": FakeMixerDriver(band), "10.0.0.41": FakeMixerDriver()]  // .41 is "FOH"
-        let link = MixerLinkController(listsInterface: { _ in true },
-                                       makeDriver: { endpoint, _ in endpoints.add(endpoint); return drivers[endpoint.host]! })
+        let link = MixerLinkController(makeDriver: { endpoint, _ in endpoints.add(endpoint); return drivers[endpoint.host]! },
+                                       listsInterface: { _ in true })
         let store = UserDefaults(suiteName: "MixerSessionTests-\(UUID().uuidString)")!
         let foh = FoundMixer(host: "10.0.0.41", identity: Self.fohIdentity, interface: Self.wifi)
         let session = MixerSession(link: link, store: store, plan: { Self.twoNetworks }, scan: { _ in
