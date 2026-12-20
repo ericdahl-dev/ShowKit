@@ -180,9 +180,9 @@ struct RedactorTests {
         #expect(Self.redacted("WING,192.168.1.71,Main,ngc-full,S12345, , ") == "WING,xxx.xxx.x.xx,xxxx,ngc-full,xxxxxx, , ")
     }
 
-    @Test("Without a field that looks like a model, every field after the WING address is masked; spaces don't hide one")
+    @Test("Without a field that looks like a model, everything after the WING address is masked; spaces don't hide one")
     func wingReplyNoModel() {
-        #expect(Self.redacted("WING,192.168.1.71,My,Name,WING-RACK,S12345") == "WING,xxx.xxx.x.xx,xx,xxxx,xxxxxxxxx,xxxxxx")
+        #expect(Self.redacted("WING,192.168.1.71,My,Name,WING-RACK,S12345") == "WING,xxx.xxx.x.xx,xxxxxxxxxxxxxxxxxxxxxxxx")
         #expect(Self.redacted("WING, 192.168.1.71, My, Name, ngc-full, S12345")
             == "WING, xxx.xxx.x.xx,xxxxxxxxx, ngc-full,xxxxxxx")
     }

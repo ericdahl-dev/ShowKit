@@ -53,13 +53,21 @@ public struct RedactionContext: Sendable, Equatable {
 public enum Redactor {
     /// The masked bytes, the same length as the input, and where they were masked, by offset.
     public static func redact(_ bytes: [UInt8], context: RedactionContext) -> (bytes: [UInt8], redactions: [Redaction]) {
+        // The text patterns read a copy with OSC structure (type tags, number arguments, string and blob padding, blob
+        // sizes, bundle headers) set to NUL, so a match never starts in it or runs into it: a blob size of 49 is "1",
+        // and must not become the first digit of the 92.168.1.5 after it. Binary addresses are found on the bytes as
+        // they are, since an address sent as an int argument is what they're for.
+        var text = bytes
+        for range in oscStructureRanges(bytes) {
+            for index in range { text[index] = 0 }
+        }
         var matches: [Redaction] = []
-        matches += ipv6Matches(bytes)
-        matches += ipv4Matches(bytes)
-        matches += macMatches(bytes)
-        matches += wingIdentityMatches(bytes)
-        matches += uiDeniedValueMatches(bytes)
-        matches += networkNameMatches(bytes, names: context.networkNames, skipping: oscFramingRanges(bytes))
+        matches += ipv6Matches(text)
+        matches += ipv4Matches(text)
+        matches += macMatches(text)
+        matches += wingIdentityMatches(text)
+        matches += uiDeniedValueMatches(text)
+        matches += networkNameMatches(text, names: context.networkNames, skipping: oscFramingRanges(bytes))
         matches += binaryMatches(bytes, addresses: context.knownAddresses)
 
         var output = bytes
@@ -226,9 +234,14 @@ public enum Redactor {
             ends.append(index)
         }
         var ranges: [Range<Int>] = []
+        // `ends` is descending, and the candidates ascend, so the first end within 45 bytes only moves forward: each
+        // candidate tries at most the ends within reach, and a long run takes linear time.
+        var firstInReach = 0
         for candidate in start..<end where isStart(bytes, candidate, run: start..<end) {
+            while firstInReach < ends.count, ends[firstInReach] - candidate > 45 { firstInReach += 1 }
             // The longest address from this start; a shorter one from it lies inside.
-            for candidateEnd in ends where candidateEnd > candidate && candidateEnd - candidate <= 45 {
+            for candidateEnd in ends[firstInReach...] {
+                guard candidateEnd > candidate else { break }
                 if isIPv6(Array(bytes[candidate..<candidateEnd])) {
                     if let last = ranges.last, last.upperBound >= candidate {
                         ranges[ranges.count - 1] = last.lowerBound..<max(last.upperBound, candidateEnd)
@@ -251,13 +264,18 @@ public enum Redactor {
         }
         guard isHex(bytes[index]) else { return false }
         if bytes[index - 1] == colon { return true }
+        // Up to 5 hex digits are read: enough to know, so a long run of hex digits takes linear time.
         var groupEnd = index
-        while groupEnd < run.upperBound, isHex(bytes[groupEnd]) { groupEnd += 1 }
+        while groupEnd < run.upperBound, groupEnd - index <= 4, isHex(bytes[groupEnd]) { groupEnd += 1 }
         return groupEnd - index <= 4 && groupEnd < run.upperBound && bytes[groupEnd] == colon
     }
 
     static func isIPv6(_ run: [UInt8]) -> Bool {
-        guard run.contains(where: isHex), run.filter({ $0 == colon }).count >= 2 else { return false }
+        // At most 45 characters (eight groups with an IPv4 tail) and 8 colons (`1:2:3:4:5:6:7::`).
+        guard run.count <= 45, run.contains(where: isHex) else { return false }
+        var colons = 0
+        for byte in run where byte == colon { colons += 1 }
+        guard (2...8).contains(colons) else { return false }
         let text = String(decoding: run, as: UTF8.self)
         let halves = text.components(separatedBy: "::")
         guard halves.count <= 2 else { return false }
@@ -341,12 +359,13 @@ public enum Redactor {
 
     /// The WING identity reply, `WING,<ip>,<name>,<model>,<serial>,<fw>` (the prefix in any case, and even with a letter
     /// glued to its front, leaning toward masking: so `wing,` inside an ordinary word, as in `Showing, 3 items, ok`, masks
-    /// the fields after it too, on purpose): the name and the
-    /// serial are masked whole (the address is the IPv4 pattern's). The reply ends at a line end, a NUL or the end of
-    /// the bytes. The name may hold commas, so the fields are counted from the right, after any empty fields at the end:
-    /// the firmware last, when the last field looks like a version (a digit first, and a dot), then the serial, then the
-    /// model; the name is everything between the address and the model, commas and all. Without such a version, when the
-    /// field before the last doesn't look like a model, the last two fields are both masked as the serial.
+    /// the fields after it too, on purpose). The address is the IPv4 pattern's; the reply ends at a line end, a NUL or
+    /// the end of the bytes. When in doubt, a field is masked:
+    /// - Empty or blank fields at the end are left out, then the right-most field that looks like a model (`ngc-full`,
+    ///   spaces around it allowed) anchors the reply. Everything between the address and the model is the name, commas
+    ///   and all, masked whole. Every field after the model is masked as the serial, except a last field that looks
+    ///   like a dotted version and isn't the first after the model: the firmware stays.
+    /// - Without a field that looks like a model, everything after the address is masked, commas and all.
     static func wingIdentityMatches(_ bytes: [UInt8]) -> [Redaction] {
         let prefix = Array("wing,".utf8)
         let lowered = bytes.map(lowercased)
@@ -363,38 +382,41 @@ public enum Redactor {
                 fieldStart = index + 1
             }
             fields.append(fieldStart..<replyEnd)
-            while fields.count > 1, fields[fields.count - 1].isEmpty { fields.removeLast() }
-            let hasFirmware = fields.count >= 3 && looksLikeVersion(bytes[fields[fields.count - 1]])
-            // Name, model and serial: the fields after the address and before any firmware.
-            let middle = Array(fields[1..<(hasFirmware ? fields.count - 1 : fields.count)])
-            var name = middle.indices
-            if !hasFirmware, middle.count >= 4, !looksLikeModel(bytes[middle[middle.count - 2]]) {
-                // The last field may be a firmware that doesn't look like one (V3.0, 3), or the serial: both are masked,
-                // and the model comes before them.
-                for field in middle.suffix(2) where !field.isEmpty {
-                    matches.append(Redaction(offset: field.lowerBound, length: field.count, kind: .serial))
-                }
-                name = 0..<(middle.count - 3)
-            } else if middle.count >= 3 {
-                if !middle[middle.count - 1].isEmpty {
-                    matches.append(Redaction(offset: middle[middle.count - 1].lowerBound, length: middle[middle.count - 1].count,
-                                             kind: .serial))
-                }
-                name = 0..<(middle.count - 2)
-            } else if middle.count == 2 {
-                // Two fields: which is missing can't be told, so both are masked.
-                if !middle[1].isEmpty {
-                    matches.append(Redaction(offset: middle[1].lowerBound, length: middle[1].count, kind: .serial))
-                }
-                name = 0..<1
+            while fields.count > 1, trimmed(bytes[fields[fields.count - 1]]).isEmpty { fields.removeLast() }
+            // Name, model, serial and firmware: the fields after the address.
+            let rest = Array(fields.dropFirst())
+            guard let first = rest.first, let last = rest.last else {
+                start = replyEnd
+                continue
             }
-            if let first = name.first, let last = name.last {
-                let span = middle[first].lowerBound..<middle[last].upperBound
-                if !span.isEmpty { matches.append(Redaction(offset: span.lowerBound, length: span.count, kind: .networkName)) }
+            guard let model = rest.lastIndex(where: { looksLikeModel(trimmed(bytes[$0])) }) else {
+                // No model to tell the name from the serial: all of it, commas and all, since the name may hold commas.
+                let all = first.lowerBound..<last.upperBound
+                if !all.isEmpty { matches.append(Redaction(offset: all.lowerBound, length: all.count, kind: .serial)) }
+                start = replyEnd
+                continue
+            }
+            if model > 0 {
+                let name = first.lowerBound..<rest[model - 1].upperBound
+                if !name.isEmpty { matches.append(Redaction(offset: name.lowerBound, length: name.count, kind: .networkName)) }
+            }
+            var serials = rest[(model + 1)...]
+            if serials.count >= 2, let last = serials.last, looksLikeVersion(trimmed(bytes[last])) { serials = serials.dropLast() }
+            for field in serials where !field.isEmpty {
+                matches.append(Redaction(offset: field.lowerBound, length: field.count, kind: .serial))
             }
             start = replyEnd
         }
         return matches
+    }
+
+    /// The field without the spaces and tabs around it.
+    private static func trimmed(_ field: ArraySlice<UInt8>) -> ArraySlice<UInt8> {
+        let isBlank = { (byte: UInt8) in byte == UInt8(ascii: " ") || byte == UInt8(ascii: "\t") }
+        guard let first = field.firstIndex(where: { !isBlank($0) }), let last = field.lastIndex(where: { !isBlank($0) }) else {
+            return field[field.endIndex...]
+        }
+        return field[first...last]
     }
 
     /// Whether a field looks like a WING model such as `ngc-full` or `wing-rack`: a lowercase letter first, then
@@ -496,6 +518,88 @@ public enum Redactor {
         let end = range.lowerBound + (nul - range.lowerBound + 4) / 4 * 4
         guard end <= range.upperBound, bytes[nul..<end].allSatisfy({ $0 == 0 }) else { return nil }
         return end
+    }
+
+    /// The bytes of OSC that hold its structure rather than text, which the text patterns must not read as part of an
+    /// address: a message's type-tag string, the NULs and padding after its address and string arguments, the bytes of
+    /// its number arguments (`i f h t d`), a blob's size and padding, and a bundle's header, time tag and element sizes.
+    /// Read as `RawOSCDecoder` reads OSC (any address up to a NUL, bundles nested to depth 2), so whatever decodes before
+    /// masking decodes after. Reading stops at the first thing that doesn't fit, such as an unknown type tag or a size
+    /// past the end; what follows is read as text, which leans toward masking. The address itself is text: an address
+    /// in it is masked like any other, and that keeps it readable.
+    static func oscStructureRanges(_ bytes: [UInt8]) -> [Range<Int>] {
+        var ranges: [Range<Int>] = []
+        oscStructure(bytes, in: 0..<bytes.count, depth: 0, into: &ranges)
+        return ranges
+    }
+
+    private static func oscStructure(_ bytes: [UInt8], in range: Range<Int>, depth: Int, into ranges: inout [Range<Int>]) {
+        let bundleHeader = Array("#bundle".utf8) + [0]
+        if bytes[range].starts(with: bundleHeader) {
+            guard depth < 2, range.count >= 16 else { return }
+            ranges.append(range.lowerBound..<(range.lowerBound + 16))
+            var index = range.lowerBound + 16
+            while index + 4 <= range.upperBound {
+                let size = Int(Int32(bitPattern: word(bytes, at: index)))
+                guard size > 0, size <= range.upperBound - index - 4 else { return }
+                ranges.append(index..<(index + 4))
+                index += 4
+                oscStructure(bytes, in: index..<(index + size), depth: depth + 1, into: &ranges)
+                index += size
+            }
+            return
+        }
+        // The address: its NUL and padding.
+        guard let address = paddedString(bytes, from: range.lowerBound, in: range), address.nul > range.lowerBound else { return }
+        ranges.append(address.nul..<address.end)
+        var index = address.end
+        // The type-tag string, whole.
+        guard index < range.upperBound, bytes[index] == UInt8(ascii: ","),
+              let tags = paddedString(bytes, from: index, in: range) else { return }
+        ranges.append(index..<tags.end)
+        let tagBytes = bytes[(index + 1)..<tags.nul]
+        index = tags.end
+        for tag in tagBytes {
+            switch tag {
+            case UInt8(ascii: "i"), UInt8(ascii: "f"), UInt8(ascii: "h"), UInt8(ascii: "t"), UInt8(ascii: "d"):
+                let size = tag == UInt8(ascii: "i") || tag == UInt8(ascii: "f") ? 4 : 8
+                guard size <= range.upperBound - index else { return }
+                ranges.append(index..<(index + size))
+                index += size
+            case UInt8(ascii: "s"), UInt8(ascii: "S"):
+                guard let string = paddedString(bytes, from: index, in: range) else { return }
+                ranges.append(string.nul..<string.end)
+                index = string.end
+            case UInt8(ascii: "b"):
+                guard 4 <= range.upperBound - index else { return }
+                let size = Int(Int32(bitPattern: word(bytes, at: index)))
+                guard size >= 0, size <= range.upperBound - index - 4 else { return }
+                ranges.append(index..<(index + 4))
+                let dataEnd = index + 4 + size
+                let end = dataEnd + (4 - size % 4) % 4
+                guard end <= range.upperBound else { return }
+                ranges.append(dataEnd..<end)
+                index = end
+            case UInt8(ascii: "T"), UInt8(ascii: "F"), UInt8(ascii: "N"), UInt8(ascii: "I"):
+                continue
+            default:
+                return
+            }
+        }
+    }
+
+    /// An OSC string starting at `start`: where its NUL is, and where it ends after its padding to a multiple of 4 from
+    /// the element's start. Nil when it has no NUL, or its padding runs past the end. The padding may hold anything, as
+    /// `RawOSCDecoder` allows.
+    private static func paddedString(_ bytes: [UInt8], from start: Int, in range: Range<Int>) -> (nul: Int, end: Int)? {
+        guard start < range.upperBound, let nul = bytes[start..<range.upperBound].firstIndex(of: 0) else { return nil }
+        let end = range.lowerBound + (nul - range.lowerBound + 4) / 4 * 4
+        return end <= range.upperBound ? (nul, end) : nil
+    }
+
+    /// The big-endian 32-bit word at `index`.
+    private static func word(_ bytes: [UInt8], at index: Int) -> UInt32 {
+        bytes[index..<(index + 4)].reduce(0) { $0 << 8 | UInt32($1) }
     }
 
     /// Whether a byte can be in an OSC type-tag string after its comma: a letter, or an array bracket.
