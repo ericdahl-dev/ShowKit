@@ -136,6 +136,92 @@ struct MixerScanTests {
         #expect(two < one * 1.4, "one network took \(one), two took \(two)")
     }
 
+    // MARK: What each search did (#1471)
+
+    @Test("A search reports what it did: one query sent from a local port, one datagram read as a Mixer, then it listened out its time")
+    func reportCountsSendsAndReplies() async throws {
+        let mixer = try await FakeXAirMixer()
+        let network = Self.loopback()
+        let report = await MixerScanner.report(ScanPlan(networks: [network]), ports: [mixer.port], timeout: Loopback.mixedTimeout)
+        #expect(report.found == [FoundMixer(host: "127.0.0.1", identity: Self.foh, interface: network.interface)])
+        #expect(report.networks.count == 1)
+        let outcome = try #require(report.networks.first)
+        #expect(outcome.interfaceName == "lo0")
+        #expect(outcome.end == .listened)
+        #expect(outcome.sent == 1)
+        #expect(outcome.sendFailures.isEmpty)
+        #expect(outcome.readFailures.isEmpty)
+        #expect(outcome.datagrams == 1)
+        #expect(outcome.identified == 1)
+        #expect(outcome.localPort != nil)
+    }
+
+    @Test("The one-network search (no interface) reports too, as one search held to no network")
+    func reportUnbound() async throws {
+        let mixer = try await FakeXAirMixer()
+        let report = await MixerScanner.report(hosts: ["127.0.0.1"], ports: [mixer.port], timeout: Loopback.mixedTimeout)
+        #expect(report.found == [FoundMixer(host: "127.0.0.1", identity: Self.foh)])
+        #expect(report.networks.map(\.interfaceName) == [nil])
+        #expect(report.networks.map(\.end) == [.listened])
+        #expect(report.networks.map(\.identified) == [1])
+    }
+
+    @Test("A network whose interface is gone ends there, says so, and sends nothing")
+    func reportInterfaceGone() async throws {
+        let mixer = try await FakeXAirMixer()
+        let report = await MixerScanner.report(ScanPlan(networks: [Self.loopback(name: "nosuch9")]), ports: [mixer.port],
+                                               timeout: .milliseconds(300))
+        #expect(report.found.isEmpty)
+        #expect(report.networks.map(\.end) == [.interfaceGone("nosuch9")])
+        #expect(report.networks.map(\.sent) == [0])
+        #expect(report.networks.first?.localPort == nil)
+        #expect(mixer.queries.isEmpty)
+    }
+
+    @Test("An address that never answers: the query is counted as sent, nothing is read")
+    func reportSilent() async throws {
+        var state = FakeXAirMixer.State()
+        state.answers = false
+        let mixer = try await FakeXAirMixer(state)
+        let report = await MixerScanner.report(ScanPlan(networks: [Self.loopback()]), ports: [mixer.port], timeout: .milliseconds(300))
+        let outcome = try #require(report.networks.first)
+        #expect(outcome.end == .listened)
+        #expect(outcome.sent == 1)
+        #expect(outcome.datagrams == 0)
+        #expect(outcome.identified == 0)
+    }
+
+    @Test("A reply no probe can read is counted as read but not as a Mixer")
+    func reportUnreadableReply() async throws {
+        let mixer = try await FakeTextMixer(answering: "WHO?", with: "not a mixer")
+        let probe = MixerProbe(port: mixer.port, request: Array("WHO?".utf8)) { _ in nil }
+        let report = await MixerScanner.report(hosts: ["127.0.0.1"], probes: [probe], timeout: Loopback.mixedTimeout)
+        #expect(report.found.isEmpty)
+        #expect(report.networks.map(\.datagrams) == [1])
+        #expect(report.networks.map(\.identified) == [0])
+    }
+
+    @Test("A send the system refuses is counted by its errno: the broadcast address without SO_BROADCAST is EACCES")
+    func reportCountsSendFailuresByErrno() async throws {
+        var state = FakeXAirMixer.State()
+        state.answers = false
+        let mixer = try await FakeXAirMixer(state)
+        let report = await MixerScanner.report(hosts: ["255.255.255.255"], ports: [mixer.port], timeout: .milliseconds(300))
+        let outcome = try #require(report.networks.first)
+        #expect(outcome.sent == 0)
+        #expect(outcome.sendFailures == [EACCES: 1])
+        #expect(outcome.end == .listened)
+    }
+
+    @Test("scan(_:) is the report's Mixers")
+    func scanIsTheReportsMixers() async throws {
+        let mixer = try await FakeXAirMixer()
+        let plan = ScanPlan(networks: [Self.loopback()])
+        let found = await MixerScanner.scan(plan, ports: [mixer.port], timeout: Loopback.mixedTimeout)
+        let report = await MixerScanner.report(plan, ports: [mixer.port], timeout: Loopback.mixedTimeout)
+        #expect(found == report.found)
+    }
+
     @Test("A row's id is its network and address; the old scan(hosts:) has no network")
     func foundMixerID() {
         #expect(FoundMixer(host: "10.0.0.20", identity: Self.foh).id == "/10.0.0.20")

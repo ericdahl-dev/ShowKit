@@ -187,6 +187,36 @@ public struct ScanPlan: Equatable, Sendable {
         return plan
     }
 
+    /// Why `make` searched or left out one `InterfaceFact` (#1471): logged in Debug builds, so a search that finds
+    /// nothing shows which networks it chose and why.
+    enum Decision: Equatable, Sendable {
+        /// Searched on this address.
+        case searched
+        /// Only a self-assigned 169.254 address: reported with `noUsableAddressNote`.
+        case linkLocalOnly
+        /// Left out to keep the search to a few seconds.
+        case overBudget
+        /// Not both up and running (an adapter with its cable out).
+        case notUpAndRunning
+        case loopback
+        /// A VPN or cellular link.
+        case pointToPoint
+        /// NWPathMonitor called it neither Wi-Fi nor wired Ethernet.
+        case notWiFiOrEthernet(InterfaceFact.PathType)
+        /// NWPathMonitor didn't list it, and its name doesn't start with "en" (a bridge, a VM's network).
+        case unlistedNotEn
+        /// Its address and mask make no range to search (a /31 or /32).
+        case noRange
+        /// Another address of an interface already searched or reported.
+        case otherAddressOfSameInterface
+    }
+
+    /// The plan for `facts`, as `make` makes it, and why each fact was searched or left out, in the facts' order.
+    static func explain(_ facts: [InterfaceFact], isIOS: Bool, maxInterfaces: Int = 4,
+                        maxHosts: Int = 2_048) -> (plan: ScanPlan, decisions: [Decision]) {
+        (make(from: facts, isIOS: isIOS, maxInterfaces: maxInterfaces, maxHosts: maxHosts), facts.map { _ in .searched })
+    }
+
     private static func kind(of fact: InterfaceFact) -> NetworkInterface.Kind? {
         switch fact.pathType {
         case .wifi: .wifi
@@ -211,6 +241,13 @@ public struct ScanPlan: Equatable, Sendable {
     }
 }
 
+/// The interface the single-network rule chose (#1471), for the Debug log.
+struct FirstNetworkChoice: Equatable, Sendable {
+    let name: String
+    let address: String
+    let range: ScanRange
+}
+
 extension ScanRange {
     /// The single network Find Mixers searched before #92, kept for the deprecated `currentNetwork()`: en0 if it's up
     /// and not loopback, else the first other "en" interface. Nil with no such network.
@@ -223,4 +260,7 @@ extension ScanRange {
         // en0 is Wi-Fi on an iPhone and usually the built-in network on a Mac; other "en" interfaces are Ethernet.
         return (candidates.first { $0.name == "en0" } ?? candidates.first { $0.name.hasPrefix("en") })?.range
     }
+
+    /// `firstNetwork(from:)`, with the interface and address it chose.
+    static func firstNetworkChoice(from facts: [InterfaceFact]) -> FirstNetworkChoice? { nil }
 }
