@@ -81,6 +81,17 @@ struct MixerLinkTelemetryTests {
         #expect(firmware == .other)
     }
 
+    @Test("A WING named to put its address in the firmware field sends other, not the address")
+    func wingAddressInFirmware() throws {
+        // The name "FOH,ngc-full,S1,10.0.0.5-x" shifts the fields, so the firmware field reads "10.0.0.5-x,…" and its
+        // head before the first dash is the address.
+        let reply = "WING,10.0.0.5,FOH,ngc-full,S1,10.0.0.5-x,ngc-full,S123,3.1.1"
+        let identity = try #require(MixerProbe.wing.identity(Array(reply.utf8)))
+        #expect(identity.firmware.hasPrefix("10.0.0.5-x"))
+        #expect(TelemetryFirmware(reported: identity.firmware) == .other)
+        #expect(TelemetryMixerModel(reported: identity.model).rawValue == "WING", "the shifted model is still a model code")
+    }
+
     @Test("A WING's plain reply sends its model and the version from its build string")
     func wingReply() throws {
         let identity = try #require(MixerProbe.wing.identity(Array("WING,10.0.0.5,FOH,ngc-full,S1234,1.07.2-40-g1b1b292b:develop".utf8)))

@@ -72,7 +72,7 @@ struct MixerModelTelemetryTests {
     // MARK: Firmware
 
     @Test("A version number is kept as it is",
-          arguments: ["1.22", "1.26", "4.06", "3.1.1", "3.0", "V4.06", "v1.2.3.4", "12", "999.999.999.999"])
+          arguments: ["1.22", "1.26", "4.06", "3.1.1", "3.0", "V4.06", "v1.2.3", "12", "999.999.999"])
     func versionKept(reported: String) {
         #expect(TelemetryFirmware(reported: reported).rawValue == reported)
     }
@@ -101,10 +101,17 @@ struct MixerModelTelemetryTests {
         #expect(TelemetryFirmware(reported: reported) == .other)
     }
 
-    @Test("A long firmware is sent as other; the longest kept is 16 characters")
+    @Test("A long firmware is sent as other; the longest kept is 12 characters")
     func longFirmware() {
         #expect(TelemetryFirmware(reported: String(repeating: "1", count: 10_000)) == .other)
-        #expect(TelemetryFirmware(reported: "v999.999.999.999").rawValue.count == 16)
-        #expect(TelemetryFirmware(reported: "v999.999.999.9999") == .other)
+        #expect(TelemetryFirmware(reported: "v999.999.999").rawValue.count == 12)
+        #expect(TelemetryFirmware(reported: "v999.999.999.999") == .other)
+    }
+
+    @Test("Four numeric groups are sent as other, so an IPv4 address can never be a firmware",
+          arguments: ["192.168.1.20", "10.0.0.5", "v1.2.3.4", "999.999.999.999", "1.2.3.4", "10.0.0.5-x",
+                      "10.0.0.5-x,ngc-full,S123,3.1.1", " 192.168.1.20\0"])
+    func noIPv4(reported: String) {
+        #expect(TelemetryFirmware(reported: reported) == .other)
     }
 }
