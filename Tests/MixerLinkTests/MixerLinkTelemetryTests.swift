@@ -127,7 +127,7 @@ struct MixerLinkTelemetryTests {
         #expect(sent == [Self.xr18])
     }
 
-    @Test("Connecting again on purpose is a new connection; a connect that fails sends nothing")
+    @Test("Connecting again on purpose is a new connection; a connect that fails sends mixer_link_failed, not connected")
     func eachConnection() async {
         let driver = FakeMixerDriver()
         var sent: [TelemetryEvent] = []
@@ -136,7 +136,7 @@ struct MixerLinkTelemetryTests {
         await session.connect()
         driver.state.withLock { $0.problem = .networkUnreachable }
         await session.connect()
-        #expect(sent == [Self.xr18, Self.xr18])
+        #expect(sent == [Self.xr18, Self.xr18, .mixerLinkFailed(reason: .networkUnavailable)])
     }
 }
 #endif

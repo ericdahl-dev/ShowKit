@@ -99,6 +99,46 @@ public final class MixerSession {
             self?.sendEvent(.mixerLinkConnected(
                 mixerFamily: String(describing: MixerFamily.reading(model: identity.model)),
                 mixerModel: TelemetryMixerModel(reported: identity.model), firmware: TelemetryFirmware(reported: identity.firmware)))
+            self?.linkCameUp(model: identity.model)
+        }
+        link.onConnectFailed = { [weak self] address, problem in
+            // By host, as `link.host` gives it, so "10.0.0.20" and "10.0.0.20:10024" are one chain.
+            self?.connectFailed(at: MixerEndpoint(parsing: address)?.host ?? address, .init(problem))
+        }
+    }
+
+    /// The address whose failed connect chain mixer_link_failed was already sent for (#97); nil once a Link comes up or
+    /// the Ready USB device changes. A chain is every connect to one address, from the first until the Link comes up on
+    /// that Ready family, a connect goes to another address, or another device is Ready: the controller's busy-port
+    /// retries and keep-trying loop, `retry()` and Connect pressed again all belong to it, so only its first failure is
+    /// sent. Never sent; kept only until the app quits.
+    @ObservationIgnored private var failureSentFor: String?
+
+    /// While a Template's Mixer is being followed (#33), its connects' failures are held instead of sent: the saved
+    /// address failing means nothing if the name search then links the Mixer elsewhere. The last one held is sent once
+    /// the load ends without a Link to the Ready family; a Link coming up drops it.
+    @ObservationIgnored private var holdsFailures = false
+    @ObservationIgnored private var heldFailure: (host: String, reason: MixerLinkFailureReason)?
+
+    /// Sends mixer_link_failed for `address` once per chain, or holds it during a Template load.
+    private func connectFailed(at address: String, _ reason: MixerLinkFailureReason) {
+        if holdsFailures {
+            heldFailure = (address, reason)
+            return
+        }
+        guard failureSentFor != address else { return }
+        failureSentFor = address
+        sendEvent(.mixerLinkFailed(reason: reason))
+    }
+
+    /// A Link came up. On the Ready family, or with no Mixer family Ready, the chain succeeded and ends; on another
+    /// family than the Ready one (#647) it failed as wrong_family, once per chain.
+    private func linkCameUp(model: String) {
+        if let family, MixerFamily.reading(model: model) != family, let host = link.host {
+            connectFailed(at: host, .wrongFamily)
+        } else {
+            failureSentFor = nil
+            heldFailure = nil
         }
     }
 
@@ -285,6 +325,8 @@ public final class MixerSession {
     /// counts as an X Air or an X32 (`DemoMixerLinkAvailability`, #417), so the Mixer Link test bench can be tried with
     /// no mixer plugged in. Nil when nothing is Ready or the input has no Mixer family.
     public func ready(family: MixerFamily?, usbChannelCount: Int) async {
+        // Another Ready device starts a new failed-connect chain (#97), even at the same address.
+        if family != self.family { failureSentFor = nil }
         self.family = family
         let countChanged = usbChannelCount != self.usbChannelCount
         self.usbChannelCount = usbChannelCount
@@ -336,7 +378,14 @@ public final class MixerSession {
     /// Template keeps its Mixer either way.
     public func follow(mixerAt templateAddress: String, named networkName: String?) async {
         guard isOffered else { return }
+        // One Template load sends at most one mixer_link_failed, and none when it links (#97).
+        holdsFailures = true
         await linkToTemplateMixer(at: templateAddress, named: networkName)
+        holdsFailures = false
+        if let held = heldFailure {
+            heldFailure = nil
+            connectFailed(at: held.host, held.reason)
+        }
         // Whichever Mixer that ended on is checked once (#1018).
         await checkUSBMixer()
     }

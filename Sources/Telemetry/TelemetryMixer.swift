@@ -89,3 +89,20 @@ enum TelemetryText {
     /// counts a zero-width space), so a field is read the same on every platform.
     static let padding = CharacterSet(charactersIn: " \t\r\n\0")
 }
+
+/// Why a Mixer Link connect failed, as mixer_link_failed sends it (#97): a closed list, so nothing a problem carries (an
+/// address, a host name, a message) is ever sent.
+public enum MixerLinkFailureReason: String, CaseIterable, Sendable {
+    /// Nothing answered at the address in time.
+    case timeout
+    /// No Mixer by that name (such as "xr18.local") was found.
+    case noMixerFound = "no_mixer_found"
+    /// The device refused: the app isn't allowed to use the local network.
+    case refused
+    /// The Link came up, but on another Mixer family than the Ready USB input's.
+    case wrongFamily = "wrong_family"
+    /// The device isn't on a network that can reach the Mixer.
+    case networkUnavailable = "network_unavailable"
+    /// Anything else.
+    case other
+}
