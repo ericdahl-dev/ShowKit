@@ -23,6 +23,7 @@ public enum TelemetryEvent: Equatable, Sendable {
     case mixerLinkConnected(mixerFamily: String, mixerModel: TelemetryMixerModel, firmware: TelemetryFirmware)
     /// A Mixer Link connect failed (#97): sent once per failed connect attempt chain (`MixerSession`), never per retry.
     case mixerLinkFailed(reason: MixerLinkFailureReason)
+    case mixerFeatureUsed(feature: MixerFeature)
     case trialStarted
     case proBought
 
@@ -37,6 +38,7 @@ public enum TelemetryEvent: Equatable, Sendable {
         case .driveLost: "drive_lost"
         case .mixerLinkConnected: "mixer_link_connected"
         case .mixerLinkFailed: "mixer_link_failed"
+        case .mixerFeatureUsed: "stub"
         case .trialStarted: "trial_started"
         case .proBought: "pro_bought"
         }
@@ -63,6 +65,8 @@ public enum TelemetryEvent: Equatable, Sendable {
             ]
         case let .mixerLinkFailed(reason):
             return ["reason": .string(reason.rawValue)]
+        case .mixerFeatureUsed:
+            return [:]
         case .appOpened, .showCreated, .showDeleted, .driveConnected, .driveLost, .trialStarted, .proBought:
             return [:]
         }

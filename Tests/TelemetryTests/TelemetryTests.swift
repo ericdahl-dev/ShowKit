@@ -138,6 +138,7 @@ struct TelemetryEventTests {
             (.driveLost, "drive_lost"),
             (.mixerLinkConnected(mixerFamily: "x32", mixerModel: .other, firmware: .other), "mixer_link_connected"),
             (.mixerLinkFailed(reason: .timeout), "mixer_link_failed"),
+            (.mixerFeatureUsed(feature: .autoGain), "mixer_feature_used"),
             (.trialStarted, "trial_started"),
             (.proBought, "pro_bought"),
         ]

@@ -107,6 +107,9 @@ public final class MixerSession {
         }
     }
 
+    /// Stub.
+    public func featureUsed(_ feature: MixerFeature) {}
+
     /// The address whose failed connect chain mixer_link_failed was already sent for (#97); nil once a Link comes up or
     /// the Ready USB device changes. A chain is every connect to one address, from the first until the Link comes up on
     /// that Ready family, a connect goes to another address, or another device is Ready: the controller's busy-port

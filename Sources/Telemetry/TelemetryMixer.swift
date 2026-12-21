@@ -122,3 +122,8 @@ public enum TelemetryAudioDevice: String, CaseIterable, Sendable {
     /// Any other name.
     case other
 }
+
+/// A Mixer Link feature, as mixer_feature_used sends it (#97). Stub.
+public enum MixerFeature: String, CaseIterable, Sendable {
+    case channelNames = "x1", autoGain = "x2", autoGainUndo = "x3", routingCheck = "x4", sceneMarker = "x5", sameFamilyCheck = "x6"
+}
