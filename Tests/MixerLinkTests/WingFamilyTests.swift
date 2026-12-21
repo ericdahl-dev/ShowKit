@@ -61,6 +61,15 @@ struct WingFamilyTests {
         #expect(MixerFamily.reading(model: identity.model) == .wing, "a WING, not an X Air")
     }
 
+    @Test("Empty fields after the firmware don't shift the fields read from the end",
+          arguments: ["WING,10.0.0.5,Sample, Name,ngc-full,S1234,3.1.1,", "WING,10.0.0.5,Sample, Name,ngc-full,S1234,3.1.1,,",
+                      "WING,10.0.0.5,Sample, Name,ngc-full,S1234,3.1.1, \0", "WING,10.0.0.5,Sample, Name,ngc-full,S1234,3.1.1,\n"])
+    func trailingEmptyFields(reply: String) throws {
+        let identity = try #require(MixerFamily.wing.probe.identity(Array(reply.utf8)))
+        #expect(identity == MixerIdentity(networkName: "Sample, Name", model: "ngc-full", firmware: "3.1.1"))
+        #expect(MixerFamily.reading(model: identity.model) == .wing)
+    }
+
     @Test("The OSC /? reply of a WING whose name holds a comma reads the same way (#106)")
     func oscCommaName() throws {
         let reply = OSCMessage("/?", [.string("WING,10.0.0.5,Side, Stage Right,wing-rack,S1234,1.07.2-40-g1b1b292b:develop")])

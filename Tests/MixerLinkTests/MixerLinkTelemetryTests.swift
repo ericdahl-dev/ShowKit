@@ -71,7 +71,7 @@ struct MixerLinkTelemetryTests {
     }
 
     @Test("A WING named with commas keeps the name whole: its model and firmware are sent, never its name or serial (#106)",
-          arguments: ["WING,10.0.0.5,FOH, Main,ngc-full,123,3.1.1", "WING,10.0.0.5,Nora,1.22,ngc-full,S1234,3.1.1",
+          arguments: ["WING,10.0.0.5,FOH, Main,ngc-full,123,3.1.1", "WING,10.0.0.5,Desk A,1.22,ngc-full,S1234,3.1.1",
                       "WING,10.0.0.5,A,B,C,D,ngc-full,S1,3.1.1"])
     func wingCommaName(reply: String) throws {
         let identity = try #require(MixerProbe.wing.identity(Array(reply.utf8)))
@@ -83,7 +83,7 @@ struct MixerLinkTelemetryTests {
     }
 
     @Test("What a name's commas used to shift into the model field is still sent as other",
-          arguments: [" Main", "1.22", "B", "Nora", "S1234", "10.0.0.5"])
+          arguments: [" Main", "1.22", "B", "Desk A", "S1234", "10.0.0.5"])
     func shiftedModel(field: String) {
         #expect(TelemetryMixerModel(reported: field) == .other)
     }
