@@ -63,11 +63,18 @@ public final class MixerLinkController {
     /// The network interface the Link's connection is held to ("en2"), while it is up (#92): nil when it wasn't given
     /// one, or when the system doesn't list it and the connection went unbound. Never a network the connection isn't on.
     /// Observed: a rebuild that drops the network, or takes it back, redraws what shows it (#99 N4).
+    ///
+    /// It can trail the binding by one main-actor hop: a rebuild records its network in the binding from whichever thread
+    /// builds it, and this changes only once that news reaches the main actor. Until then it names the network the
+    /// connection was held to before the rebuild.
     public var interfaceName: String? { identity != nil ? boundInterfaceName : nil }
     /// What the binding last recorded, kept here so views observe it.
     private var boundInterfaceName: String?
     @ObservationIgnored private var binding: LinkBinding?
     /// The network the Link was asked to use, with the label Find Mixers gave it (#104); nil for a typed address.
+    ///
+    /// Kept by name only: another adapter plugged in later under the same interface name ("en2") keeps the label Find
+    /// Mixers recorded for the first one, until the next connect.
     @ObservationIgnored private var requestedInterface: NetworkInterface?
 
     /// The path the status names: the requested network while the connection is held to it, else none (#104).
@@ -170,7 +177,7 @@ public final class MixerLinkController {
             Task { @MainActor in
                 // Only the Link's current binding speaks for it, and only what it holds now: these hops aren't ordered,
                 // so a quick unplug and replug mustn't end on the older one.
-                guard let self, let binding, self.binding === binding else { return }
+                guard let self, let binding else { return }
                 self.bindingChanged(to: binding.interfaceName)
             }
         }
