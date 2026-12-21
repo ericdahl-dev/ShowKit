@@ -10,7 +10,7 @@ extension MixerLinkStatus {
                              describing: (MixerLinkProblem) -> String) -> String {
         switch self {
         case .idle:
-            "Works with \(Self.list(families.map(\.linkModels))). Not connected. Stems use USB Channel names."
+            "Not connected. Works with \(Self.list(families.map(\.linkModels))). Stems use USB Channel names."
         case .connecting(let host):
             "Connecting to \(host)…"
         case .up(let identity, let path):
@@ -20,13 +20,15 @@ extension MixerLinkStatus {
         }
     }
 
-    /// "Connected to a WING · FOH (WING Rack) · Wi-Fi". A WING's model shows by its plain name; the code it reports
-    /// stays in `identity.model`.
+    /// "Connected to a WING · FOH (WING Rack) · USB Ethernet", with the network the Link is held to as Find Mixers
+    /// labels it, or without one when it names none (#104). A WING's model shows by its plain name; the code it
+    /// reports stays in `identity.model`.
     private static func connectedText(_ identity: MixerIdentity, path: MixerLinkPath) -> String {
         let family = MixerFamily.reading(model: identity.model)
         var shown = identity
         if family == .wing { shown.model = wingModelName(identity.model) }
-        return "Connected to \(family.linkKind) · \(shown.nameAndModel) · \(path.name)"
+        let parts = ["Connected to \(family.linkKind)", shown.nameAndModel] + (path.networkLabel.map { [$0] } ?? [])
+        return parts.joined(separator: " · ")
     }
 
     /// A WING's plain model name from the code it reports: "wing-rack" is "WING Rack"; "ngc-full" and any other code

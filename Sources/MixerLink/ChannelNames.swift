@@ -44,7 +44,7 @@ extension MixerQueries {
     static func channelNameAddress(_ channel: Int) -> String { String(format: "/ch/%02d/config/name", channel) }
 
     func channelName(_ channel: Int, of count: Int) async throws(MixerLinkProblem) -> String {
-        guard count > 0, (1...count).contains(channel) else { throw .other("This mixer has no input channel \(channel)") }
+        guard count > 0, (1...count).contains(channel) else { throw .other("This Mixer has no input channel \(channel)") }
         return try await string(at: Self.channelNameAddress(channel))
     }
 
@@ -53,7 +53,7 @@ extension MixerQueries {
             let most = MixerChannelName.maxLength
             throw .other("A channel name holds at most \(most) bytes (\(most) plain letters; \"é\" takes two)")
         }
-        guard count > 0, (1...count).contains(channel) else { throw .other("This mixer has no input channel \(channel)") }
+        guard count > 0, (1...count).contains(channel) else { throw .other("This Mixer has no input channel \(channel)") }
         await client.send(OSCMessage(Self.channelNameAddress(channel), [.string(name)]))
         return try await string(at: Self.channelNameAddress(channel))
     }
@@ -102,7 +102,7 @@ extension DetectingMixerDriver: ChannelNameControl {
 
     private func nameControl() async throws(MixerLinkProblem) -> any ChannelNameControl {
         guard let control = try await foundDriver() as? any ChannelNameControl else {
-            throw .other("This mixer's channel names can't be read or set from here")
+            throw .other("This Mixer's channel names can't be read or set from here")
         }
         return control
     }

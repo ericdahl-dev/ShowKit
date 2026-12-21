@@ -2,21 +2,30 @@
 import Foundation
 import Observation
 
-/// How the Mixer Link reaches the Mixer. USB (SysEx-wrapped OSC) comes in #24.
-public enum MixerLinkPath: Equatable, Sendable {
-    case wifi
+/// The network the Mixer Link's connection is held to, as the status names it (ShowKit #104).
+public struct MixerLinkPath: Equatable, Sendable {
+    /// The network as Find Mixers labels it ("Wi-Fi", "USB Ethernet", "Ethernet"), or nil when the status names none:
+    /// a Link held to no network (a typed or remembered address, or one whose network is gone), or to one Find Mixers
+    /// calls "Other network".
+    public var networkLabel: String?
 
-    /// The path as the operator reads it, in the status strip and Settings: "Wi-Fi".
-    public var name: String {
-        switch self {
-        case .wifi: "Wi-Fi"
-        }
+    /// The path of a Link held to `interface`, or to none when nil.
+    public init(interface: NetworkInterface?) {
+        networkLabel = interface.flatMap { $0.kind == .other ? nil : $0.label }
     }
 
-    // Stubs for the failing tests (#104); replaced by the fix.
-    public static let unbound: MixerLinkPath = .wifi
-    public init(interface: NetworkInterface?) { self = .wifi }
-    public var networkLabel: String? { name }
+    /// A Link held to no network: the status names none.
+    public static let unbound = MixerLinkPath(interface: nil)
+
+    /// Before #104 every Link read as Wi-Fi, whatever its network.
+    @available(*, deprecated, message: "A Link names the network it is held to: use MixerLinkPath(interface:), or .unbound")
+    public static let wifi = MixerLinkPath(label: "Wi-Fi")
+
+    /// The network's label, or "" when the status names none.
+    @available(*, deprecated, message: "Use networkLabel, which is nil when no network is named: leave the network out then")
+    public var name: String { networkLabel ?? "" }
+
+    private init(label: String) { networkLabel = label }
 }
 
 public enum MixerLinkStatus: Equatable, Sendable {
@@ -53,8 +62,25 @@ public final class MixerLinkController {
 
     /// The network interface the Link's connection is held to ("en2"), while it is up (#92): nil when it wasn't given
     /// one, or when the system doesn't list it and the connection went unbound. Never a network the connection isn't on.
-    public var interfaceName: String? { identity != nil ? binding?.interfaceName : nil }
+    /// Observed: a rebuild that drops the network, or takes it back, redraws what shows it (#99 N4).
+    public var interfaceName: String? { identity != nil ? boundInterfaceName : nil }
+    /// What the binding last recorded, kept here so views observe it.
+    private var boundInterfaceName: String?
     @ObservationIgnored private var binding: LinkBinding?
+    /// The network the Link was asked to use, with the label Find Mixers gave it (#104); nil for a typed address.
+    @ObservationIgnored private var requestedInterface: NetworkInterface?
+
+    /// The path the status names: the requested network while the connection is held to it, else none (#104).
+    private var path: MixerLinkPath {
+        guard let requestedInterface, boundInterfaceName == requestedInterface.name else { return .unbound }
+        return MixerLinkPath(interface: requestedInterface)
+    }
+
+    /// The binding recorded another interface: a rebuild dropped the network or took it back (#99 N4).
+    private func bindingChanged(to interfaceName: String?) {
+        boundInterfaceName = interfaceName
+        if case .up(let identity, let shown) = status, shown != path { status = .up(identity, path: path) }
+    }
     @ObservationIgnored private let listsInterface: @Sendable (String) -> Bool
 
     @ObservationIgnored private var driver: (any MixerDriver)?
@@ -88,18 +114,26 @@ public final class MixerLinkController {
         self.makeDriver = makeDriver
     }
 
+    /// Connects to the Mixer at `address` on `interface`, the network Find Mixers found it on (#92), and names that
+    /// network in the status while the connection is held to it (#104). Otherwise as `connect(to:interfaceName:usbChannelCount:)`.
+    public func connect(to address: String, on interface: NetworkInterface?, usbChannelCount: Int) async {
+        await connect(to: address, interface: interface, interfaceName: interface?.name, usbChannelCount: usbChannelCount)
+    }
+
     /// Connects to the Mixer at `address` ("10.0.0.20" or "10.0.0.20:10024") and reads its Sources. With no port,
     /// the default driver tries the X-Air's and the X32's. `interfaceName` is the network the Mixer was found on, when
     /// Find Mixers found it (#92); nil for an address typed or remembered.
     ///
     /// `usbChannelCount` is what the Ready device sends. With nothing Ready (0), as many Sources
     /// are read as the identified Mixer sends over USB, if its driver knows.
-    public func connect(to address: String, on interface: NetworkInterface?, usbChannelCount: Int) async {
-        // Stub for the failing tests (#104); replaced by the fix.
-        await connect(to: address, interfaceName: interface?.name, usbChannelCount: usbChannelCount)
+    ///
+    /// Given only an interface's name, the Link is held to it as before, but the status names no network: there is no
+    /// label for it. `connect(to:on:usbChannelCount:)` gives one.
+    public func connect(to address: String, interfaceName: String? = nil, usbChannelCount: Int) async {
+        await connect(to: address, interface: nil, interfaceName: interfaceName, usbChannelCount: usbChannelCount)
     }
 
-    public func connect(to address: String, interfaceName: String? = nil, usbChannelCount: Int) async {
+    private func connect(to address: String, interface: NetworkInterface?, interfaceName: String?, usbChannelCount: Int) async {
         liveTasks.forEach { $0.cancel() }
         liveTasks = []
         driver = nil
@@ -129,6 +163,15 @@ public final class MixerLinkController {
         binding.record(endpoint.interfaceName)
         endpoint.binding = binding
         self.binding = binding
+        requestedInterface = interface?.name == endpoint.interfaceName ? interface : nil
+        boundInterfaceName = endpoint.interfaceName
+        binding.onChange { [weak self] interfaceName in
+            Task { @MainActor in
+                // Only the Link's current binding speaks for it.
+                guard let self, self.binding === binding else { return }
+                self.bindingChanged(to: interfaceName)
+            }
+        }
         let driver = makeDriver(endpoint, timeout)
         do throws(MixerLinkProblem) {
             var attempts = 1
@@ -165,7 +208,7 @@ public final class MixerLinkController {
             self.driver = driver
             self.capabilities = capabilities
             wantedUSBChannelCount = sources.count
-            status = .up(identity, path: .wifi)
+            status = .up(identity, path: path)
             startLiveUpdates(driver)
             onConnected(identity)
         } catch {
@@ -195,7 +238,7 @@ public final class MixerLinkController {
                         self.driver = driver
                         self.capabilities = capabilities
                         self.wantedUSBChannelCount = sources.count
-                        self.status = .up(identity, path: .wifi)
+                        self.status = .up(identity, path: self.path)
                         self.startLiveUpdates(driver)
                         self.onConnected(identity)
                         return
@@ -264,7 +307,7 @@ public final class MixerLinkController {
             self.sources = sources
             self.driver = driver
             self.capabilities = capabilities
-            status = .up(identity, path: .wifi)
+            status = .up(identity, path: path)
         } catch {
             guard !Task.isCancelled else { return }
             fail(error)

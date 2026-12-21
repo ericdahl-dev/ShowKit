@@ -98,7 +98,7 @@ public actor InMemoryMixer: InputSwitchMixer {
     public func usbTrims() async throws(InputSwitchProblem) -> USBReturnTrims {
         trimQueries += 1
         try asked()
-        guard family.hasTrims else { throw .other("This mixer's USB trims can't be set from here") }
+        guard family.hasTrims else { throw .other("This Mixer's USB trims can't be set from here") }
         return trims
     }
 
