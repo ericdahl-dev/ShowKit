@@ -47,6 +47,38 @@ struct WingFamilyTests {
         #expect(MixerFamily.wing.probe.identity(reply) == MixerIdentity(networkName: "wingemul", model: "ngc-full", firmware: "3.1.1"))
     }
 
+    @Test("A WING whose name holds commas keeps its whole name, and its model and firmware stay in their places (#106)",
+          arguments: [
+              ("WING,10.0.0.5,Stage, Left,ngc-full,S1234,3.1.1", "Stage, Left"),
+              ("WING,10.0.0.5,Front,Of,House,ngc-full,S1234,3.1.1", "Front,Of,House"),
+              ("WING,10.0.0.5,Stage,,ngc-full,S1234,3.1.1", "Stage,"),
+              ("WING,10.0.0.5,,Stage,ngc-full,S1234,3.1.1", ",Stage"),
+              ("WING,10.0.0.5,,ngc-full,S1234,3.1.1", ""),
+          ])
+    func commaName(reply: String, name: String) throws {
+        let identity = try #require(MixerFamily.wing.probe.identity(Array(reply.utf8)))
+        #expect(identity == MixerIdentity(networkName: name, model: "ngc-full", firmware: "3.1.1"))
+        #expect(MixerFamily.reading(model: identity.model) == .wing, "a WING, not an X Air")
+    }
+
+    @Test("Empty fields after the firmware don't shift the fields read from the end",
+          arguments: ["WING,10.0.0.5,Sample, Name,ngc-full,S1234,3.1.1,", "WING,10.0.0.5,Sample, Name,ngc-full,S1234,3.1.1,,",
+                      "WING,10.0.0.5,Sample, Name,ngc-full,S1234,3.1.1, \0", "WING,10.0.0.5,Sample, Name,ngc-full,S1234,3.1.1,\n"])
+    func trailingEmptyFields(reply: String) throws {
+        let identity = try #require(MixerFamily.wing.probe.identity(Array(reply.utf8)))
+        #expect(identity == MixerIdentity(networkName: "Sample, Name", model: "ngc-full", firmware: "3.1.1"))
+        #expect(MixerFamily.reading(model: identity.model) == .wing)
+    }
+
+    @Test("The OSC /? reply of a WING whose name holds a comma reads the same way (#106)")
+    func oscCommaName() throws {
+        let reply = OSCMessage("/?", [.string("WING,10.0.0.5,Side, Stage Right,wing-rack,S1234,1.07.2-40-g1b1b292b:develop")])
+        let identity = try #require(MixerFamily.wing.probe.identity(reply.encoded()))
+        #expect(identity == MixerIdentity(networkName: "Side, Stage Right", model: "wing-rack",
+                                          firmware: "1.07.2-40-g1b1b292b:develop"))
+        #expect(MixerFamily.reading(model: identity.model) == .wing)
+    }
+
     @Test("Anything else is not a WING", arguments: [
         OSCMessage("/xinfo", [.string("10.0.0.20"), .string("FOH"), .string("X32"), .string("4.06")]).encoded(),
         OSCMessage("/?", [.string("XR18,1,2")]).encoded(),
