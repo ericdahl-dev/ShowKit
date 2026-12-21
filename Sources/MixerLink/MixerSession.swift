@@ -129,15 +129,24 @@ public final class MixerSession {
     @ObservationIgnored private var failureSentFor: String?
 
     /// While a Template's Mixer is being followed (#33), its connects' failures are held instead of sent: the saved
-    /// address failing means nothing if the name search then links the Mixer elsewhere. The last one held is sent once
-    /// the load ends without a Link to the Ready family; a Link coming up drops it.
-    @ObservationIgnored private var holdsFailures = false
-    @ObservationIgnored private var heldFailure: (host: String, reason: MixerLinkFailureReason)?
+    /// address failing means nothing if the name search then links the Mixer elsewhere. Each load holds only its own
+    /// connects' failures, by its number, and sends the last one held once it ends without a Link to the Ready family; a
+    /// Link coming up drops every one held. So two loads at once each send at most one, and one that ends first never
+    /// sends the other's or stops it holding.
+    @ObservationIgnored private var heldFailures: [Int: (host: String, reason: MixerLinkFailureReason)] = [:]
+    /// The Template loads under way, by number.
+    @ObservationIgnored private var loadsUnderWay: Set<Int> = []
+    /// Counts Template loads, to number them.
+    @ObservationIgnored private var loads = 0
+    /// The load that made the Link's latest connect; nil when the operator or a Ready device did. Only the latest
+    /// connect reports a failure (the controller drops an older one's once a newer connect owns the Link), so a failure
+    /// is this load's.
+    @ObservationIgnored private var connectingLoad: Int?
 
-    /// Sends mixer_link_failed for `address` once per chain, or holds it during a Template load.
+    /// Sends mixer_link_failed for `address` once per chain, or holds it for the Template load whose connect failed.
     private func connectFailed(at address: String, _ reason: MixerLinkFailureReason) {
-        if holdsFailures {
-            heldFailure = (address, reason)
+        if let load = connectingLoad, loadsUnderWay.contains(load) {
+            heldFailures[load] = (address, reason)
             return
         }
         guard failureSentFor != address else { return }
@@ -152,7 +161,7 @@ public final class MixerSession {
             connectFailed(at: host, .wrongFamily)
         } else {
             failureSentFor = nil
-            heldFailure = nil
+            heldFailures = [:]
         }
     }
 
@@ -299,6 +308,7 @@ public final class MixerSession {
 
     /// Connects to `address`, on the network it was found on if it was (#92), and checks the new Link (#1018).
     private func linkAndCheck(to address: String) async {
+        connectingLoad = nil
         await link.connect(to: address, on: interface(for: address), usbChannelCount: usbChannelCount)
         await checkUSBMixer()
     }
@@ -395,23 +405,26 @@ public final class MixerSession {
     /// Template keeps its Mixer either way.
     public func follow(mixerAt templateAddress: String, named networkName: String?) async {
         guard isOffered else { return }
-        // One Template load sends at most one mixer_link_failed, and none when it links (#97).
-        holdsFailures = true
-        await linkToTemplateMixer(at: templateAddress, named: networkName)
-        holdsFailures = false
-        if let held = heldFailure {
-            heldFailure = nil
+        // One Template load sends at most one mixer_link_failed, and none when it links (#97); another load under way
+        // at the same time holds and sends its own.
+        loads += 1
+        let load = loads
+        loadsUnderWay.insert(load)
+        await linkToTemplateMixer(at: templateAddress, named: networkName, load: load)
+        loadsUnderWay.remove(load)
+        if let held = heldFailures.removeValue(forKey: load) {
             connectFailed(at: held.host, held.reason)
         }
         // Whichever Mixer that ended on is checked once (#1018).
         await checkUSBMixer()
     }
 
-    private func linkToTemplateMixer(at templateAddress: String, named networkName: String?) async {
+    private func linkToTemplateMixer(at templateAddress: String, named networkName: String?, load: Int) async {
         if !templateAddress.isEmpty {
             // A saved address, as a remembered one: unbound.
             foundOn = nil
             address = templateAddress
+            connectingLoad = load
             await link.connect(to: address, usbChannelCount: usbChannelCount)
         }
         guard let networkName, link.identity?.networkName != networkName, let searched = await findMixers() else { return }
@@ -423,6 +436,7 @@ public final class MixerSession {
         let otherNetwork = mixer.map { $0.interface != nil && $0.interface?.name != link.interfaceName } ?? false
         guard found != address || link.identity == nil || otherNetwork, !found.isEmpty else { return }
         if let mixer { use(mixer) } else { address = found }
+        connectingLoad = load
         await link.connect(to: found, on: interface(for: found), usbChannelCount: usbChannelCount)
     }
 
