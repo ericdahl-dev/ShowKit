@@ -1,17 +1,24 @@
 import Foundation
 
 /// The fixed list of usage events (ADR 0007). Counts and kinds only: never Show names, venues or notes, Channel
-/// names, Template names, audio or file paths. A new event is a new case here, so the list stays reviewable.
+/// names, Template names, audio or file paths; never a Mixer's network name, IP address, serial or MAC address, nor an
+/// audio device's name. What a Mixer or device reports about itself reaches an event only through a fixed list
+/// (`TelemetryMixerModel`, `TelemetryFirmware`), so a name the operator set can't. A new event is a new case here, so
+/// the list stays reviewable.
 public enum TelemetryEvent: Equatable, Sendable {
     case appOpened
-    /// `mixerFamily` is the Mixer family's raw value when the Mixer Link is connected, else nil.
+    /// `mixerFamily` is the Mixer family of the Ready USB audio device ("xAir", "x32", "wing"), read from the device's
+    /// name (`MixerFamily(audioInterfaceName:)`, through `MixerSession.ready(family:)`), whether or not the Mixer Link
+    /// is connected; nil when the Ready input isn't a Mixer family. Not a sign of a Link: that is mixer_link_connected.
     case takeStarted(channelCount: Int, destinations: TelemetryDestinations, mixerFamily: String?)
     case takeStopped(seconds: Int, channelCount: Int, dropouts: Int, cause: TakeStopCause)
     case showCreated
     case showDeleted
     case driveConnected
     case driveLost
-    case mixerLinkConnected(mixerFamily: String)
+    /// The Mixer Link came up: the family that reads the Mixer's model, and its model and firmware, each through its
+    /// fixed list (#97). Never its network name, serial or address.
+    case mixerLinkConnected(mixerFamily: String, mixerModel: TelemetryMixerModel, firmware: TelemetryFirmware)
     case trialStarted
     case proBought
 
@@ -43,8 +50,11 @@ public enum TelemetryEvent: Equatable, Sendable {
                 "seconds": .int(seconds), "channel_count": .int(channelCount), "dropouts": .int(dropouts),
                 "cause": .string(cause.rawValue),
             ]
-        case let .mixerLinkConnected(mixerFamily):
-            return ["mixer_family": .string(mixerFamily)]
+        case let .mixerLinkConnected(mixerFamily, mixerModel, firmware):
+            return [
+                "mixer_family": .string(mixerFamily), "mixer_model": .string(mixerModel.rawValue),
+                "firmware": .string(firmware.rawValue),
+            ]
         case .appOpened, .showCreated, .showDeleted, .driveConnected, .driveLost, .trialStarted, .proBought:
             return [:]
         }
