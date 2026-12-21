@@ -112,6 +112,22 @@ struct ChannelDisplayNamesTests {
         #expect(Self.shown(["Ünder_16", "Under_2"]) == ["Ünder", "Under"])
     }
 
+    @Test("Fullwidth digits are not ASCII digits: the name stays raw")
+    func fullwidthDigits() {
+        #expect(Self.shown(["vibes_１６"]) == ["vibes_１６"])
+    }
+
+    @Test("A trailing space after the suffix keeps the name raw; a space before the suffix stays in the name")
+    func spaces() {
+        #expect(Self.shown(["vibes_16 "]) == ["vibes_16 "])
+        #expect(Self.shown(["vibes _16"]) == ["vibes "])
+    }
+
+    @Test("Names that differ only in capitals but are raw-equal ignoring case are one name, so both are cut (as the raw names would collide anyway)")
+    func capitalsOfTheSameRawName() {
+        #expect(Self.shown(["Vibes_16", "vibes_16"]) == ["Vibes", "vibes"])
+    }
+
     @Test("Every other family shows names as the Mixer has them", arguments: [
         ["vibes_16"], ["tom_2_17"], ["tom_2"], ["Mic_2"], ["tom_1", "tom_2"], ["kick", "kick_2"], ["_16"], ["__16"], ["vibes_123"],
         ["ABCDEFGHI_16"], ["vibes_16", "kick_2"],

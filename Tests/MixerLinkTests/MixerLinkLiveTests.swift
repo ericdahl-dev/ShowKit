@@ -21,6 +21,30 @@ struct MixerLinkLiveTests {
         #expect(link.sources[safe: 1]?.hasMixerName == true)
     }
 
+    @Test("On an X Air a rename that starts a clash, and one that ends it, update the other channel's display name too (ShowRecorder #1386)")
+    func clashStartsAndEnds() async {
+        var state = FakeMixerDriver.State()
+        state.family = .xAir
+        state.names[1] = "kick_2"
+        state.names[2] = "tom_2"
+        let driver = FakeMixerDriver(state)
+        let link = MixerLinkController(makeDriver: { _, _ in driver })
+        await link.connect(to: "10.0.0.20", usbChannelCount: 18)
+        #expect(link.sources[safe: 0]?.displayName == "kick")
+        #expect(link.sources[safe: 1]?.displayName == "tom")
+
+        driver.push(SourceChange(usbChannel: 2, name: "kick_3"))  // would both show as "kick"
+        #expect(await eventually { link.sources[safe: 1]?.name == "kick_3" })
+        #expect(link.sources[safe: 0]?.displayName == "kick_2")
+        #expect(link.sources[safe: 1]?.displayName == "kick_3")
+        #expect(link.sources[safe: 0]?.name == "kick_2")
+
+        driver.push(SourceChange(usbChannel: 2, name: "tom_3"))  // the clash ends
+        #expect(await eventually { link.sources[safe: 1]?.name == "tom_3" })
+        #expect(link.sources[safe: 0]?.displayName == "kick")
+        #expect(link.sources[safe: 1]?.displayName == "tom")
+    }
+
     @Test("While the Link is up it keeps renewing the Mixer's live updates, so changes keep arriving")
     func keepsRenewing() async {
         let driver = FakeMixerDriver()
