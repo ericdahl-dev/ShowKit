@@ -308,6 +308,7 @@ public final class MixerSession {
 
     /// Connects to `address`, on the network it was found on if it was (#92), and checks the new Link (#1018).
     private func linkAndCheck(to address: String) async {
+        connectingLoad = nil
         await link.connect(to: address, on: interface(for: address), usbChannelCount: usbChannelCount)
         await checkUSBMixer()
     }
