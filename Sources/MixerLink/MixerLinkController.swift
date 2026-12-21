@@ -78,6 +78,7 @@ public final class MixerLinkController {
 
     /// The binding recorded another interface: a rebuild dropped the network or took it back (#99 N4).
     private func bindingChanged(to interfaceName: String?) {
+        guard interfaceName != boundInterfaceName else { return }
         boundInterfaceName = interfaceName
         if case .up(let identity, let shown) = status, shown != path { status = .up(identity, path: path) }
     }
@@ -165,11 +166,12 @@ public final class MixerLinkController {
         self.binding = binding
         requestedInterface = interface?.name == endpoint.interfaceName ? interface : nil
         boundInterfaceName = endpoint.interfaceName
-        binding.onChange { [weak self] interfaceName in
+        binding.onChange { [weak self, weak binding] _ in
             Task { @MainActor in
-                // Only the Link's current binding speaks for it.
-                guard let self, self.binding === binding else { return }
-                self.bindingChanged(to: interfaceName)
+                // Only the Link's current binding speaks for it, and only what it holds now: these hops aren't ordered,
+                // so a quick unplug and replug mustn't end on the older one.
+                guard let self, let binding, self.binding === binding else { return }
+                self.bindingChanged(to: binding.interfaceName)
             }
         }
         let driver = makeDriver(endpoint, timeout)

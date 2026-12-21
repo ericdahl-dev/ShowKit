@@ -25,11 +25,13 @@ struct MixerProblemTextTests {
 
     @Test("A channel the Mixer doesn't have, read or named")
     func noSuchChannel() async throws {
-        let driver = Self.xAir(try await FakeXAirMixer())
+        let mixer = try await FakeXAirMixer()
+        let driver = Self.xAir(mixer)
         #expect(await Self.otherText { () async throws(MixerLinkProblem) in try await driver.channelName(99) }
             == "This Mixer has no input channel 99")
         #expect(await Self.otherText { () async throws(MixerLinkProblem) in try await driver.setChannelName("Kick", of: 99) }
             == "This Mixer has no input channel 99")
+        #expect(mixer.writes.isEmpty, "nothing is sent for a channel the Mixer doesn't have")
     }
 
     @Test("What a WING can't do from here")
@@ -53,9 +55,11 @@ struct MixerProblemTextTests {
     func incompleteXinfo() async throws {
         var state = FakeXAirMixer.State()
         state.set["/xinfo"] = .string("x")
-        let driver = Self.xAir(try await FakeXAirMixer(state))
+        let mixer = try await FakeXAirMixer(state)   // kept: the fake stops listening once released
+        let driver = Self.xAir(mixer)
         #expect(await Self.otherText { () async throws(MixerLinkProblem) in try await driver.identify() }
             == "The Mixer's reply was incomplete. Try connecting again.")
+        #expect(mixer.queries.contains("/xinfo"))
     }
 
     @Test("A WING whose reply to the knock is incomplete")

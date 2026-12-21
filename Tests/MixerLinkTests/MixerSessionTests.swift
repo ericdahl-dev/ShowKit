@@ -639,11 +639,14 @@ struct MixerSessionTests {
 
     @Test("A Mixer picked on USB Ethernet links there, and the status names USB Ethernet, not Wi-Fi (#104)")
     func linkedOnUSBEthernetSaysSo() async {
-        let (session, link) = session(finding: [Self.foh(on: Self.usbEthernet)])
+        let endpoints = Endpoints()
+        let (session, link) = session(finding: [Self.foh(on: Self.usbEthernet)], endpoints: endpoints)
         await session.ready(interfaceName: "XR18", usbChannelCount: 18)
 
         await session.choose(Self.foh(on: Self.usbEthernet), among: [Self.foh(on: Self.usbEthernet)])
 
+        #expect(endpoints.interfaceNames == ["en2"])
+        #expect(link.interfaceName == "en2")
         #expect(session.state == .linked(Self.fohIdentity, path: MixerLinkPath(interface: Self.usbEthernet)))
         #expect(link.status.settingsText { _ in "" } == "Connected to an X Air · FOH (XR18) · USB Ethernet")
     }
