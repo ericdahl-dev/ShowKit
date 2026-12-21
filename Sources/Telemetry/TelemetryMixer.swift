@@ -122,3 +122,21 @@ public enum TelemetryAudioDevice: String, CaseIterable, Sendable {
     /// Any other name.
     case other
 }
+
+/// A Mixer Link feature, as mixer_feature_used sends it (#97): a closed list. Sent once per feature per app session,
+/// through `MixerSession.featureUsed(_:)`.
+public enum MixerFeature: String, CaseIterable, Sendable {
+    /// Channel names read from the Mixer (sent by `MixerSession`).
+    case channelNames = "channel_names"
+    /// Auto-gain moved a preamp (sent by the app).
+    case autoGain = "auto_gain"
+    /// Auto-gain's Undo (sent by the app).
+    case autoGainUndo = "auto_gain_undo"
+    /// The USB routing check (sent by the app).
+    case routingCheck = "routing_check"
+    /// A Marker placed on a Mixer scene change (sent by the app).
+    case sceneMarker = "scene_marker"
+    /// The check for another Mixer of the same family on the network (#1018), when it asks the network (sent by
+    /// `MixerSession`).
+    case sameFamilyCheck = "same_family_check"
+}
