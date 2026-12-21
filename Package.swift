@@ -58,7 +58,7 @@ let package = Package(
         .testTarget(name: "BroadcastWaveTests", dependencies: ["BroadcastWave"]),
         .testTarget(name: "OSCTests", dependencies: ["OSC"]),
         // Scenes/ holds the simulator's scene files, read by path (#filePath), so they aren't bundled resources.
-        .testTarget(name: "MixerLinkTests", dependencies: ["MixerLink", "OSC", "AutoGain", "Telemetry"], exclude: ["Scenes"]),
+        .testTarget(name: "MixerLinkTests", dependencies: ["MixerLink", "OSC", "AutoGain", "Telemetry", "AudioIO"], exclude: ["Scenes"]),
         .testTarget(name: "AutoGainTests", dependencies: ["AutoGain"]),
         .testTarget(name: "TelemetryTests", dependencies: ["Telemetry"]),
         .testTarget(name: "DestinationsTests", dependencies: ["Destinations"]),

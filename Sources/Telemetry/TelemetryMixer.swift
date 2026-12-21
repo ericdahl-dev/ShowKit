@@ -106,3 +106,19 @@ public enum MixerLinkFailureReason: String, CaseIterable, Sendable {
     /// Anything else.
     case other
 }
+
+/// The Ready USB audio device as take_started sends it (#97): a fixed token, never the device's name. Made from the name
+/// by `TelemetryAudioDevice(audioInterfaceName:)` in MixerLink, next to `MixerFamily(audioInterfaceName:)`: a name not
+/// on its list, a renamed device included, is `other`.
+public enum TelemetryAudioDevice: String, CaseIterable, Sendable {
+    // The Mixers MixerFamily reads, by the name their USB audio has.
+    case xr18, mr18, xUSB = "x_usb", xLive = "x_live", dn32USB = "dn32_usb", dn32Live = "dn32_live", x32, m32, wing
+    // Common interfaces and DJ mixers.
+    case pioneerDJM = "pioneer_djm", focusrite, behringerUMC = "behringer_umc", audient, motu
+    /// The device's own microphone.
+    case builtIn = "built_in"
+    /// ShowRecorder's Demo signal.
+    case demo
+    /// Any other name.
+    case other
+}
