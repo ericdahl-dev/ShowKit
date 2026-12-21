@@ -2,8 +2,8 @@ import Foundation
 
 /// The Mixer's model as mixer_link_connected sends it (#97): one of a fixed list of models, in its usual spelling, or
 /// `other`. The whole reported string is matched, ignoring case and the spaces and NULs around it, so a Mixer whose
-/// model field holds anything else (a name set on the Mixer, a WING reply whose fields a comma in its name shifted)
-/// sends `other`. Never `contains`: "Eric's XR18" is `other`.
+/// model field holds anything else (a name set on the Mixer, or, in defense in depth, a WING reply whose fields were
+/// shifted, which the Mixer Link no longer reads since #106) sends `other`. Never `contains`: "Eric's XR18" is `other`.
 public struct TelemetryMixerModel: Equatable, Hashable, Sendable {
     public let rawValue: String
 
@@ -67,6 +67,8 @@ public struct TelemetryFirmware: Equatable, Hashable, Sendable {
         let trimmed = reported.trimmingCharacters(in: TelemetryText.padding)
         // Split at the first dash only: the head alone must be a version. Never the longest numeric prefix, which a
         // shifted WING field ("123,3.1.1", a serial's digits first) would turn into a number from the serial.
+        // Defense in depth: since #106 the Mixer Link reads a WING's reply from both ends, so a comma in its name
+        // can't shift it.
         let head = String(trimmed.split(separator: "-", maxSplits: 1, omittingEmptySubsequences: false).first ?? "")
         self = Self.isVersion(head) ? TelemetryFirmware(kept: head) : .other
     }

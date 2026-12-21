@@ -104,13 +104,17 @@ public struct MixerProbe: Sendable {
     /// The name is the one field the operator types, and it may hold commas (#106), so the text is read from both ends:
     /// the tag and the IP first, the model, serial and firmware last, and everything between them is the name, commas
     /// and all. Read from the front only, a name such as "Stage, Left" would shift the model into its second half and
-    /// the WING would read as an X Air.
+    /// the WING would read as an X Air. Empty fields at the end are dropped first, as the Redactor does. A firmware
+    /// that held a comma would be misread; none is known.
     static func wingIdentity(_ text: String) -> MixerIdentity? {
-        let fields = text.split(separator: ",", omittingEmptySubsequences: false).map(String.init)
+        let padding = CharacterSet(charactersIn: "\0").union(.whitespacesAndNewlines)
+        var fields = text.split(separator: ",", omittingEmptySubsequences: false).map(String.init)
+        // Empty fields after the firmware (a trailing comma, padding) would shift what's read from the end.
+        while fields.count > 1, fields[fields.count - 1].trimmingCharacters(in: padding).isEmpty { fields.removeLast() }
         guard fields.count >= 6, fields[0] == "WING" else { return nil }
         let model = fields.count - 3
         return MixerIdentity(networkName: fields[2..<model].joined(separator: ","), model: fields[model],
-                             firmware: fields[model + 2].trimmingCharacters(in: CharacterSet(charactersIn: "\0").union(.whitespacesAndNewlines)))
+                             firmware: fields[model + 2].trimmingCharacters(in: padding))
     }
 }
 
