@@ -100,11 +100,17 @@ public struct MixerProbe: Sendable {
 
     /// A WING's identity text, "WING,<ip>,<name>,<model>,<serial>,<firmware>" (WING Remote Protocols, Maillot, V3.0.5-1),
     /// as it answers `/?` on port 2223 and `WING?` on port 2222. Nil for any other text.
+    ///
+    /// The name is the one field the operator types, and it may hold commas (#106), so the text is read from both ends:
+    /// the tag and the IP first, the model, serial and firmware last, and everything between them is the name, commas
+    /// and all. Read from the front only, a name such as "Stage, Left" would shift the model into its second half and
+    /// the WING would read as an X Air.
     static func wingIdentity(_ text: String) -> MixerIdentity? {
-        let fields = text.split(separator: ",", maxSplits: 5, omittingEmptySubsequences: false).map(String.init)
-        guard fields.count == 6, fields[0] == "WING" else { return nil }
-        return MixerIdentity(networkName: fields[2], model: fields[3],
-                             firmware: fields[5].trimmingCharacters(in: CharacterSet(charactersIn: "\0").union(.whitespacesAndNewlines)))
+        let fields = text.split(separator: ",", omittingEmptySubsequences: false).map(String.init)
+        guard fields.count >= 6, fields[0] == "WING" else { return nil }
+        let model = fields.count - 3
+        return MixerIdentity(networkName: fields[2..<model].joined(separator: ","), model: fields[model],
+                             firmware: fields[model + 2].trimmingCharacters(in: CharacterSet(charactersIn: "\0").union(.whitespacesAndNewlines)))
     }
 }
 
