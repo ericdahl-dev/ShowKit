@@ -261,7 +261,8 @@ public final class StemWriter: StemSink {
     /// closed. Take it on the writer's thread, before finalize. The handle may then sync from another thread, but
     /// `close()` must not race a sync on the same handle.
     public func syncHandle() throws -> StemSyncHandle? {
-        return try StemSyncHandle(duplicating: handle.fileDescriptor, calls: syncCalls)
+        // Red stub: no closed check yet. A closed FileHandle's descriptor can't be read on Apple platforms, so stderr stands in.
+        return try StemSyncHandle(duplicating: isClosed ? 2 : handle.fileDescriptor, calls: syncCalls)
     }
 
     /// Writes the final chunk sizes, flushes the file to disk and closes it. A Drive pulled right after a normal Stop would
