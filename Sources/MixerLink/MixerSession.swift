@@ -100,6 +100,8 @@ public final class MixerSession {
                 mixerFamily: String(describing: MixerFamily.reading(model: identity.model)),
                 mixerModel: TelemetryMixerModel(reported: identity.model), firmware: TelemetryFirmware(reported: identity.firmware)))
             self?.linkCameUp(model: identity.model)
+            // Channel names from the Mixer, once the app can use them: a Link to the Ready family with a named Source.
+            if let self, self.sources.contains(where: \.hasMixerName) { self.featureUsed(.channelNames) }
         }
         link.onConnectFailed = { [weak self] address, problem in
             // By host, as `link.host` gives it, so "10.0.0.20" and "10.0.0.20:10024" are one chain.
@@ -107,8 +109,17 @@ public final class MixerSession {
         }
     }
 
-    /// Stub.
-    public func featureUsed(_ feature: MixerFeature) {}
+    /// Sends mixer_feature_used for `feature` the first time it's used in this session, and never again (#97): the
+    /// app's one `MixerSession` lives as long as the app, so that is once per app session. The session sends the
+    /// features that live here (`channelNames`, `sameFamilyCheck`); the app sends its own (`autoGain`, `autoGainUndo`,
+    /// `routingCheck`, `sceneMarker`) here too, so every feature goes through the same gate.
+    public func featureUsed(_ feature: MixerFeature) {
+        guard featuresUsed.insert(feature).inserted else { return }
+        sendEvent(.mixerFeatureUsed(feature: feature))
+    }
+
+    /// The features already sent this session.
+    @ObservationIgnored private var featuresUsed: Set<MixerFeature> = []
 
     /// The address whose failed connect chain mixer_link_failed was already sent for (#97); nil once a Link comes up or
     /// the Ready USB device changes. A chain is every connect to one address, from the first until the Link comes up on
@@ -265,6 +276,8 @@ public final class MixerSession {
         let linkedInterface = link.interfaceName
         // With no network to ask, nothing else can answer: the linked Mixer is taken as the only one, as before.
         let searched = await findMixers()
+        // The check asked the network (#97): with no network to ask, it didn't.
+        if searched != nil { featureUsed(.sameFamilyCheck) }
         // A newer Link has its own check.
         guard connection == connections else { return }
         let networks = searched?.networks ?? []
