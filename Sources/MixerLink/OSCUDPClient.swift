@@ -178,12 +178,16 @@ actor OSCUDPClient {
         needsRebuild = true
     }
 
-    /// The connection stopped receiving. Nothing more would arrive on it, so the next request opens a new one.
+    /// The connection stopped receiving. Nothing more would arrive on it, so the next request opens a new one, and the
+    /// requests waiting on it fail now as no reply, as their timeouts would have, instead of holding the Link up to a
+    /// timeout longer before it goes down and is tried again (ShowRecorder #890).
     func receiveFailed(generation: Int? = nil) {
         guard generation ?? self.generation == self.generation else { return }
         connection.stateUpdateHandler = nil
         connection.cancel()
         needsRebuild = true
+        // The problem it sets lasts only until the next request, which rebuilds first.
+        failPending(with: .noReply(host: endpoint.host))
     }
 
     private func failPending(with problem: MixerLinkProblem) {
