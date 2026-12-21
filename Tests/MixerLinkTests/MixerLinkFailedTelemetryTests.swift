@@ -305,6 +305,27 @@ struct MixerLinkFailedSessionTests {
         #expect(Self.failures(sent) == [Self.failed(.networkUnavailable)])
     }
 
+    @Test("Connect pressed during a Template's name search is the operator's own: its failure is sent, though the load then links")
+    func manualConnectDuringLoad() async {
+        var sent: [TelemetryEvent] = []
+        let gate = ScanGate()
+        let session = overlapSession(saved: Self.answering(.noReply(host: "10.0.0.20")), found: Self.answering(nil),
+                                     other: Self.answering(.networkUnreachable), scanGate: gate) { sent.append($0) }
+        await session.ready(interfaceName: "XR18", usbChannelCount: 18)
+        // The load's saved address times out, and its name search waits.
+        let load = Task { await session.follow(mixerAt: "10.0.0.20", named: "FOH") }
+        #expect(await eventually { gate.waiting == 1 })
+        // The operator connects to another address, which fails: sent at once, as outside a load.
+        session.address = "10.0.0.40"
+        await session.connect()
+        #expect(Self.failures(sent) == [Self.failed(.networkUnavailable)])
+        // The name search then links the Template's Mixer; the load's own timeout is dropped.
+        gate.open()
+        await load.value
+        #expect(session.identity?.networkName == "FOH")
+        #expect(sent.map(\.name) == ["mixer_link_failed", "mixer_link_connected"])
+    }
+
     @Test("A new Ready USB device starts a new chain: a failure at the same host counts again")
     func newChainOnNewDevice() async {
         var state = FakeMixerDriver.State()
