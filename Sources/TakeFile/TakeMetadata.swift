@@ -419,7 +419,7 @@ public struct TakeMetadata: Codable, Equatable, Sendable {
     public private(set) var unknownFields: UnknownFields?
 
     enum CodingKeys: String, CodingKey, CaseIterable {
-        case show, take, startedAt, sampleRate, timeReference, usbChannels, markers, gaps, repairs, preRollFrames, dropouts, renames, gainChanges, routingChanges, standIns, driveOnly, driveNote, abandonedCopies
+        case show, take, startedAt, sampleRate, timeReference, usbChannels, markers, gaps, repairs, preRollFrames, dropouts, renames, gainChanges, routingChanges, standIns, driveOnly, driveNote, abandonedCopies, driveLost
     }
 
     public init(from decoder: any Decoder) throws {
@@ -442,6 +442,7 @@ public struct TakeMetadata: Codable, Equatable, Sendable {
         driveOnly = try c.decodeIfPresent(Bool.self, forKey: .driveOnly)
         driveNote = try c.decodeIfPresent(String.self, forKey: .driveNote)
         abandonedCopies = try c.decodeIfPresent([DestinationKind].self, forKey: .abandonedCopies)
+        driveLost = try c.decodeIfPresent([DriveLoss].self, forKey: .driveLost)  // Takes recorded before #602
     }
 
     public init(show: String, take: Int, startedAt: Date, sampleRate: Int, timeReference: UInt64, usbChannels: [USBChannel], markers: [Marker] = []) {
