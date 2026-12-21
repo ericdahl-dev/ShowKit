@@ -157,34 +157,115 @@ public struct ScanPlan: Equatable, Sendable {
     /// - Parameter isIOS: labels wired Ethernet "USB Ethernet" (an iPhone or iPad has no built-in Ethernet) rather
     ///   than "Ethernet".
     public static func make(from facts: [InterfaceFact], isIOS: Bool, maxInterfaces: Int = 4, maxHosts: Int = 2_048) -> ScanPlan {
-        var usable: [(interface: NetworkInterface, range: ScanRange)] = []
-        var linkLocal: [NetworkInterface] = []
-        for fact in facts {
-            guard fact.flags.contains([.up, .running]), fact.flags.isDisjoint(with: [.loopback, .pointToPoint]),
-                  let kind = kind(of: fact) else { continue }
+        let explained = explain(facts, isIOS: isIOS, maxInterfaces: maxInterfaces, maxHosts: maxHosts)
+        for (fact, decision) in zip(facts, explained.decisions) {
+            ScanLog.notice("plan: \(fact.name) \(fact.address)/\(fact.netmask), path type \(fact.pathType.map { "\($0)" } ?? "not listed"), "
+                + "flags 0x\(String(fact.flags.rawValue, radix: 16)): \(decision.logText)")
+        }
+        let plan = explained.plan
+        ScanLog.notice("plan: \(plan.networks.count) network(s) to search: "
+            + "[\(plan.networks.map { "\($0.interface.name) \($0.interface.label) \($0.interface.address), \($0.range.hosts.count) addresses" }.joined(separator: "; "))]"
+            + "; link-local only: \(plan.linkLocalOnly.map(\.name)); over budget: \(plan.overBudget.map(\.name))")
+        return plan
+    }
+
+    /// Why `make` searched or left out one `InterfaceFact` (#1471): logged in Debug builds, so a search that finds
+    /// nothing shows which networks it chose and why.
+    enum Decision: Equatable, Sendable {
+        /// Searched on this address.
+        case searched
+        /// Only a self-assigned 169.254 address: reported with `noUsableAddressNote`.
+        case linkLocalOnly
+        /// Left out to keep the search to a few seconds.
+        case overBudget
+        /// Not both up and running (an adapter with its cable out).
+        case notUpAndRunning
+        case loopback
+        /// A VPN or cellular link.
+        case pointToPoint
+        /// NWPathMonitor called it neither Wi-Fi nor wired Ethernet.
+        case notWiFiOrEthernet(InterfaceFact.PathType)
+        /// NWPathMonitor didn't list it, and its name doesn't start with "en" (a bridge, a VM's network).
+        case unlistedNotEn
+        /// Its address and mask make no range to search (a /31 or /32).
+        case noRange
+        /// Another address of an interface already searched or reported.
+        case otherAddressOfSameInterface
+
+        var logText: String {
+            switch self {
+            case .searched: "searched"
+            case .linkLocalOnly: "left out: only a self-assigned 169.254 address"
+            case .overBudget: "left out: over the budget (networks or addresses)"
+            case .notUpAndRunning: "left out: not up and running"
+            case .loopback: "left out: loopback"
+            case .pointToPoint: "left out: point-to-point (VPN or cellular)"
+            case .notWiFiOrEthernet(let type): "left out: NWPathMonitor calls it \(type), not Wi-Fi or wired Ethernet"
+            case .unlistedNotEn: "left out: NWPathMonitor didn't list it and its name doesn't start with en"
+            case .noRange: "left out: its address and mask make no range to search"
+            case .otherAddressOfSameInterface: "not used: another address of the same interface is used"
+            }
+        }
+    }
+
+    /// The plan for `facts`, as `make` makes it, and why each fact was searched or left out, in the facts' order.
+    static func explain(_ facts: [InterfaceFact], isIOS: Bool, maxInterfaces: Int = 4,
+                        maxHosts: Int = 2_048) -> (plan: ScanPlan, decisions: [Decision]) {
+        // Every fact gets its decision below; one left unset would be a bug, logged as "no range".
+        var decisions = [Decision?](repeating: nil, count: facts.count)
+        var usable: [(fact: Int, interface: NetworkInterface, range: ScanRange)] = []
+        var linkLocal: [(fact: Int, interface: NetworkInterface)] = []
+        for (index, fact) in facts.enumerated() {
+            guard fact.flags.contains([.up, .running]) else { decisions[index] = .notUpAndRunning; continue }
+            guard !fact.flags.contains(.loopback) else { decisions[index] = .loopback; continue }
+            guard !fact.flags.contains(.pointToPoint) else { decisions[index] = .pointToPoint; continue }
+            guard let kind = kind(of: fact) else {
+                decisions[index] = fact.pathType.map(Decision.notWiFiOrEthernet) ?? .unlistedNotEn
+                continue
+            }
             let interface = NetworkInterface(name: fact.name, kind: kind, address: fact.address, netmask: fact.netmask,
                                              label: label(of: kind, isIOS: isIOS))
             if interface.isLinkLocal {
-                if !linkLocal.contains(where: { $0.name == fact.name }) { linkLocal.append(interface) }
-            } else if !usable.contains(where: { $0.interface.name == fact.name }),
-                      let range = ScanRange(address: fact.address, netmask: fact.netmask) {
-                usable.append((interface, range))
+                if linkLocal.contains(where: { $0.interface.name == fact.name }) {
+                    decisions[index] = .otherAddressOfSameInterface
+                } else {
+                    linkLocal.append((index, interface))
+                }
+            } else if usable.contains(where: { $0.interface.name == fact.name }) {
+                decisions[index] = .otherAddressOfSameInterface
+            } else if let range = ScanRange(address: fact.address, netmask: fact.netmask) {
+                usable.append((index, interface, range))
+            } else {
+                decisions[index] = .noRange
             }
         }
         // An interface with a usable address is searched there; its 169.254 address needs no note.
-        linkLocal.removeAll { link in usable.contains { $0.interface.name == link.name } }
-
-        var plan = ScanPlan(linkLocalOnly: linkLocal)
-        var hosts = 0
-        for candidate in sortedByPriority(usable) {
-            if plan.networks.count < maxInterfaces, hosts + candidate.range.hosts.count <= maxHosts {
-                plan.networks.append(ScanNetwork(interface: candidate.interface, range: candidate.range))
-                hosts += candidate.range.hosts.count
+        var linkLocalOnly: [NetworkInterface] = []
+        for link in linkLocal {
+            if usable.contains(where: { $0.interface.name == link.interface.name }) {
+                decisions[link.fact] = .otherAddressOfSameInterface
             } else {
-                plan.overBudget.append(candidate.interface)
+                decisions[link.fact] = .linkLocalOnly
+                linkLocalOnly.append(link.interface)
             }
         }
-        return plan
+
+        var plan = ScanPlan(linkLocalOnly: linkLocalOnly)
+        var hosts = 0
+        for kind in [NetworkInterface.Kind.wiredEthernet, .wifi, .other] {
+            // Wired first (the reason for #92), then Wi-Fi, then other; the system's order within each.
+            for candidate in usable where candidate.interface.kind == kind {
+                if plan.networks.count < maxInterfaces, hosts + candidate.range.hosts.count <= maxHosts {
+                    plan.networks.append(ScanNetwork(interface: candidate.interface, range: candidate.range))
+                    hosts += candidate.range.hosts.count
+                    decisions[candidate.fact] = .searched
+                } else {
+                    plan.overBudget.append(candidate.interface)
+                    decisions[candidate.fact] = .overBudget
+                }
+            }
+        }
+        return (plan, decisions.map { $0 ?? .noRange })
     }
 
     private static func kind(of fact: InterfaceFact) -> NetworkInterface.Kind? {
@@ -204,23 +285,28 @@ public struct ScanPlan: Equatable, Sendable {
         case .other: "Other network"
         }
     }
+}
 
-    /// Wired first (the reason for #92), then Wi-Fi, then other; the system's order within each.
-    private static func sortedByPriority(_ items: [(interface: NetworkInterface, range: ScanRange)]) -> [(interface: NetworkInterface, range: ScanRange)] {
-        [NetworkInterface.Kind.wiredEthernet, .wifi, .other].flatMap { kind in items.filter { $0.interface.kind == kind } }
-    }
+/// The interface the single-network rule chose (#1471), for the Debug log.
+struct FirstNetworkChoice: Equatable, Sendable {
+    let name: String
+    let address: String
+    let range: ScanRange
 }
 
 extension ScanRange {
     /// The single network Find Mixers searched before #92, kept for the deprecated `currentNetwork()`: en0 if it's up
     /// and not loopback, else the first other "en" interface. Nil with no such network.
-    static func firstNetwork(from facts: [InterfaceFact]) -> ScanRange? {
-        let candidates = facts.compactMap { fact -> (name: String, range: ScanRange)? in
+    static func firstNetwork(from facts: [InterfaceFact]) -> ScanRange? { firstNetworkChoice(from: facts)?.range }
+
+    /// `firstNetwork(from:)`, with the interface and address it chose.
+    static func firstNetworkChoice(from facts: [InterfaceFact]) -> FirstNetworkChoice? {
+        let candidates = facts.compactMap { fact -> FirstNetworkChoice? in
             guard fact.flags.contains(.up), !fact.flags.contains(.loopback),
                   let range = ScanRange(address: fact.address, netmask: fact.netmask) else { return nil }
-            return (fact.name, range)
+            return FirstNetworkChoice(name: fact.name, address: fact.address, range: range)
         }
         // en0 is Wi-Fi on an iPhone and usually the built-in network on a Mac; other "en" interfaces are Ethernet.
-        return (candidates.first { $0.name == "en0" } ?? candidates.first { $0.name.hasPrefix("en") })?.range
+        return candidates.first { $0.name == "en0" } ?? candidates.first { $0.name.hasPrefix("en") }
     }
 }

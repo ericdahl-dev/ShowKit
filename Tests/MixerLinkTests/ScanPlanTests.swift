@@ -167,4 +167,55 @@ struct ScanPlanTests {
         let linkLocal = fact("en2", "169.254.7.9", "255.255.0.0", .wiredEthernet)
         #expect(ScanRange.firstNetwork(from: [linkLocal])?.hosts.count == 1_021)
     }
+
+    // MARK: Why each interface was searched or left out (#1471)
+
+    @Test("Each interface's reason is recorded in the facts' order: searched, link-local, or why it was left out")
+    func explainSaysWhyForEachFact() {
+        let facts = [
+            fact("lo0", "127.0.0.1", "255.0.0.0", .loopback, flags: [.up, .running, .loopback]),
+            fact("utun3", "10.8.0.2", "255.255.255.0", .other, flags: [.up, .running, .pointToPoint]),
+            fact("en3", "192.168.2.20", "255.255.255.0", .wiredEthernet, flags: [.up]),
+            fact("en9", "10.64.0.2", "255.255.255.0", .cellular),
+            fact("bridge100", "192.168.2.1", "255.255.255.0", .other),
+            fact("vmnet8", "172.16.9.1", "255.255.255.0", nil),
+            fact("en0", "10.0.0.5", "255.255.255.0", .wifi),
+            fact("en0", "10.0.1.5", "255.255.255.0", .wifi),
+            fact("en2", "169.254.7.9", "255.255.0.0", .wiredEthernet),
+            fact("en4", "169.254.8.9", "255.255.0.0", .wiredEthernet),
+            fact("en4", "192.168.4.20", "255.255.255.0", .wiredEthernet),
+            fact("en6", "10.0.6.5", "255.255.255.255", .wiredEthernet),
+        ]
+        let explained = ScanPlan.explain(facts, isIOS: false)
+        #expect(explained.decisions == [
+            .loopback, .pointToPoint, .notUpAndRunning, .notWiFiOrEthernet(.cellular), .notWiFiOrEthernet(.other),
+            .unlistedNotEn, .searched, .otherAddressOfSameInterface, .linkLocalOnly, .otherAddressOfSameInterface,
+            .searched, .noRange,
+        ])
+        #expect(explained.plan == ScanPlan.make(from: facts, isIOS: false))
+        #expect(explained.plan.networks.map(\.interface.name) == ["en4", "en0"])
+    }
+
+    @Test("A network left out to keep the search short is recorded as over the budget")
+    func explainSaysOverBudget() {
+        let facts = [
+            fact("en0", "10.1.0.5", "255.255.252.0", .wifi),
+            fact("en2", "10.2.0.5", "255.255.252.0", .wiredEthernet),
+            fact("en3", "10.3.0.5", "255.255.252.0", .wiredEthernet),
+        ]
+        #expect(ScanPlan.explain(facts, isIOS: true).decisions == [.overBudget, .searched, .searched])
+    }
+
+    @Test("The old single-network rule says which interface and address it chose, and the rule's reason when none")
+    func firstNetworkChoiceNamesTheInterface() throws {
+        let en0 = fact("en0", "10.0.0.5", "255.255.255.0", .wifi)
+        let en2 = fact("en2", "192.168.1.20", "255.255.255.0", .wiredEthernet)
+        let lo0 = fact("lo0", "127.0.0.1", "255.0.0.0", .loopback, flags: [.up, .running, .loopback])
+        let chosen = try #require(ScanRange.firstNetworkChoice(from: [lo0, en2, en0]))
+        #expect(chosen.name == "en0")
+        #expect(chosen.address == "10.0.0.5")
+        #expect(chosen.range == ScanRange(address: "10.0.0.5", netmask: "255.255.255.0"))
+        #expect(try #require(ScanRange.firstNetworkChoice(from: [lo0, en2])).name == "en2")
+        #expect(ScanRange.firstNetworkChoice(from: [lo0]) == nil)
+    }
 }
