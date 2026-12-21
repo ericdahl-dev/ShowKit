@@ -108,6 +108,26 @@ public struct TakeMetadata: Codable, Equatable, Sendable {
     /// out of Take.json) when Stop waited for every Copy.
     public var abandonedCopies: [DestinationKind]?
 
+    /// Each time the Drive was lost during the Take (ShowRecorder #602), in order: a Drive can be lost, come back and be
+    /// lost again. Nil (left out of Take.json) when it never was.
+    public var driveLost: [DriveLoss]?
+
+    /// The Drive lost once: when that was noticed, and where in the Take.
+    public struct DriveLoss: Codable, Equatable, Sendable {
+        /// When the loss was noticed.
+        public var at: Date
+        /// The Take frame the Drive's writer had reached when the loss was noticed.
+        public var frame: Int
+        /// The last Take frame a finished full sync (`F_FULLFSYNC`) had put on the Drive: its Gap starts here.
+        public var confirmedFrame: Int
+
+        public init(at: Date, frame: Int, confirmedFrame: Int) {
+            self.at = at
+            self.frame = frame
+            self.confirmedFrame = confirmedFrame
+        }
+    }
+
     public struct StandIn: Codable, Equatable, Sendable {
         public var start: Int
         public var end: Int
