@@ -12,7 +12,7 @@ import Testing
 @MainActor
 @Suite("Mixer feature telemetry")
 struct MixerFeatureUsedTests {
-    static let twoXR18s = [
+    nonisolated static let twoXR18s = [
         FoundMixer(host: "10.0.0.20", identity: MixerIdentity(networkName: "FOH", model: "XR18", firmware: "1.22")),
         FoundMixer(host: "10.0.0.21", identity: MixerIdentity(networkName: "MON", model: "XR18", firmware: "1.22")),
     ]
@@ -34,7 +34,7 @@ struct MixerFeatureUsedTests {
         sent.compactMap { if case .mixerFeatureUsed(let feature) = $0 { feature } else { nil } }
     }
 
-    static func named() -> FakeMixerDriver {
+    nonisolated static func named() -> FakeMixerDriver {
         var state = FakeMixerDriver.State()
         state.names = [1: "Kick", 2: "Snare"]
         return FakeMixerDriver(state)
