@@ -328,7 +328,11 @@ public final class MixerLinkController {
         }
         if let color = change.color { source.color = color }
         if let routedFrom = change.routedFrom { source.routedFrom = routedFrom }
-        sources[change.usbChannel - 1] = source
+        var updated = sources
+        updated[change.usbChannel - 1] = source
+        // One channel's new name can change how the others show (a clash starts or ends), so every display name is decided again.
+        ChannelDisplayNames.apply(to: &updated, family: driver?.channelNameFamily ?? .other)
+        sources = updated
     }
 
     /// One Source per USB Channel: named by the driver as far as the Mixer's capabilities allow,
@@ -341,6 +345,8 @@ public final class MixerLinkController {
         if sources.count < usbChannelCount {
             sources += (sources.count + 1...usbChannelCount).map { Source.fallback(usbChannel: $0) }
         }
+        // The USB Channels the Mixer can't name are part of the list too: "USB 05" is a final name like any other.
+        ChannelDisplayNames.apply(to: &sources, family: driver.channelNameFamily)
         return sources
     }
 
