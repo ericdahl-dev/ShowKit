@@ -20,8 +20,8 @@ public enum StemSyncStrength: Sendable, Equatable {
 public enum StemSyncOutcome: Sendable, Equatable {
     /// The sync asked for was done.
     case synced
-    /// `.full` was asked for, the Drive refused it with `errno` (`ENOTSUP` or `EINVAL`, as some file systems and USB sticks
-    /// do), and a plain `fsync` was done instead. The Drive's own cache may still hold the data.
+    /// `.full` was asked for and failed with `errno` (some file systems and USB sticks refuse it with `ENOTSUP`, `EINVAL`
+    /// or `ENOTTY`), and a plain `fsync` was done instead, as SQLite does. The Drive's own cache may still hold the data.
     case fellBack(errno: Int32)
 }
 
@@ -29,7 +29,7 @@ public enum StemSyncOutcome: Sendable, Equatable {
 public enum StemSyncError: Error, Sendable, Equatable {
     /// The handle was closed: nothing is synced, and its descriptor number is never used again.
     case closed
-    /// `dup`, `fsync` or `fcntl` failed with `errno`.
+    /// `dup` or `fsync` failed with `errno`. A failed `F_FULLFSYNC` alone never throws: it falls back to `fsync`.
     case failed(errno: Int32)
 }
 
@@ -78,9 +78,11 @@ public struct StemSyncCalls: Sendable {
 /// A Stem's own descriptor for syncing it off the writer thread (ShowRecorder #602): a `dup()` of the writer's, so the
 /// writer's `finalize` closing its file can't close this one, or hand its number to another file mid-sync.
 ///
-/// Owned by one thread at a time (the syncer), which calls `sync` and then `close` once. Closing twice is harmless; a sync
-/// after `close` throws `.closed` and makes no system call. One that is never closed closes when it is released. A sync that
-/// never returns keeps its descriptor, and the file, open.
+/// Threading: take it on the writer's thread, before finalize. The handle may then sync from another thread, but `close()`
+/// must not race a sync on the same handle: the thread that syncs it (the syncer) closes it. Closing twice is harmless; a
+/// sync after `close` throws `.closed` and makes no system call. One that is never closed closes when it is released. A
+/// sync that never returns keeps its descriptor, and the file, open. The handle only syncs: it never reads, writes or
+/// seeks, so the file position it shares with the writer's descriptor doesn't move.
 public final class StemSyncHandle: @unchecked Sendable {
     private let fd: Int32
     private let calls: StemSyncCalls
@@ -98,8 +100,8 @@ public final class StemSyncHandle: @unchecked Sendable {
         if !isClosed { _ = calls.close(fd) }
     }
 
-    /// Pushes the file to the disk. A `.full` sync the Drive refuses with `ENOTSUP` or `EINVAL` falls back to a plain
-    /// `fsync` and says so; any other error is thrown. An interrupted call is made again.
+    /// Pushes the file to the disk. A `.full` sync that fails for any reason falls back to a plain `fsync` and says so
+    /// with the full sync's `errno`; only a failed `fsync` throws, with its own `errno`. An interrupted call is made again.
     @discardableResult
     public func sync(_ strength: StemSyncStrength) throws -> StemSyncOutcome {
         guard !isClosed else { throw StemSyncError.closed }
@@ -108,13 +110,13 @@ public final class StemSyncHandle: @unchecked Sendable {
             try check(retrying(calls.plain))
             return .synced
         case .full:
-            let result = retrying(calls.full)
-            guard result == ENOTSUP || result == EINVAL else {
-                try check(result)
+            let full = retrying(calls.full)
+            guard full == ENOTSUP || full == EINVAL else {  // Red stub: the narrow fallback.
+                try check(full)
                 return .synced
             }
             try check(retrying(calls.plain))
-            return .fellBack(errno: result)
+            return .fellBack(errno: full)
         }
     }
 

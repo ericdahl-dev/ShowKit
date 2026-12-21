@@ -253,16 +253,33 @@ public final class StemWriter: StemSink {
     /// made.
     public var syncCalls: StemSyncCalls = .system
 
+    /// Whether `finalize` has closed the file.
+    private var isClosed = false
+
     /// A handle that syncs this Stem from another thread (ShowRecorder #602). It holds its own `dup()` of the file's
-    /// descriptor, so it still syncs after `finalize` closes the file; whoever takes it closes it.
+    /// descriptor, so it still syncs after `finalize` closes the file; whoever takes it closes it. Nil once the file is
+    /// closed. Take it on the writer's thread, before finalize. The handle may then sync from another thread, but
+    /// `close()` must not race a sync on the same handle.
     public func syncHandle() throws -> StemSyncHandle? {
-        try StemSyncHandle(duplicating: handle.fileDescriptor, calls: syncCalls)
+        return try StemSyncHandle(duplicating: handle.fileDescriptor, calls: syncCalls)
     }
 
-    /// Writes the final chunk sizes and closes the file. It doesn't flush (ShowRecorder #602): sync through a handle taken
-    /// before, or call `commitHeader()` first, for the sizes and the last samples to be on the disk. Only a promotion to
-    /// RF64 here (the pad byte reaching the limit) flushes, as every promotion does.
+    /// Writes the final chunk sizes, flushes the file to disk and closes it. A Drive pulled right after a normal Stop would
+    /// otherwise lose up to the last couple of seconds and the header that says how long the Stem is (#602). A flush that
+    /// fails still closes the file, and the error goes to the caller.
     public func finalize() throws {
+        try finish(flushing: false)  // Red stub: no flush yet.
+    }
+
+    /// `finalize` without its flush (ShowRecorder #602): writes the final chunk sizes and closes the file. For a writer
+    /// whose Stem is synced off its thread through a handle taken before (`syncHandle()`): the sizes and the last samples
+    /// are on the disk only once that handle's sync has finished after this call. A promotion to RF64 here (the pad byte
+    /// reaching the limit) still flushes, as every promotion does.
+    public func finalizeWithoutFlush() throws {
+        try finish(flushing: false)
+    }
+
+    private func finish(flushing: Bool) throws {
         let dataBytes = frameCount * UInt64(bytesPerFrame)
         // A commitHeader or setMarkers that threw can leave the position inside the header (#878).
         // dataStart is the same for plain RIFF and RF64 Stems.
@@ -272,6 +289,15 @@ public final class StemWriter: StemSink {
             try handle.write(contentsOf: [0])
         }
         try writeSizes(dataBytes: dataBytes, riffEnd: try handle.offset())
+        if flushing {
+            do { try flush(handle) } catch {
+                // The disk didn't take it: the error goes to the caller (the Copy fails), and the file is still closed.
+                isClosed = true
+                try? handle.close()
+                throw error
+            }
+        }
+        isClosed = true
         try handle.close()
     }
 
@@ -429,18 +455,29 @@ public protocol StemSink: AnyObject {
     func append(_ samples: UnsafeBufferPointer<Float>) throws
     func commitHeader() throws
     /// Writes the sizes covering the frames in the file, without flushing, and returns those frames (ShowRecorder #602).
+    /// A sink backed by a file must forward it.
     @discardableResult func writeSizes() throws -> UInt64
-    /// A handle that syncs the file from another thread, or nil when there is no file to sync (ShowRecorder #602).
+    /// A handle that syncs the file from another thread, or nil when there is no file to sync (ShowRecorder #602). A sink
+    /// backed by a file must forward it.
     func syncHandle() throws -> StemSyncHandle?
+    /// Writes the final sizes, flushes and closes.
     func finalize() throws
+    /// `finalize` without the flush, for a Stem synced through `syncHandle()` (ShowRecorder #602). A sink backed by a
+    /// file must forward it.
+    func finalizeWithoutFlush() throws
     @discardableResult func setMarkers(_ markers: [StemMarker]) throws -> Int
 }
 
+/// Defaults for a sink with no file, such as a test fake or one that discards. A sink backed by a file (ShowRecorder's
+/// `StandInSink`, `StereoPair`'s lanes) must forward `writeSizes()`, `syncHandle()` and `finalizeWithoutFlush()`, or its
+/// Stem is never covered or synced.
 extension StemSink {
-    /// A sink with no file has no sizes to write: its frames, as they are.
-    @discardableResult public func writeSizes() throws -> UInt64 { frameCount }
-    /// A sink with no file has nothing to sync. A sink that wraps a Stem (ShowRecorder's `StandInSink`) must forward this.
+    /// No file: nothing is covered on disk, so 0, and nothing is written.
+    @discardableResult public func writeSizes() throws -> UInt64 { frameCount }  // Red stub.
+    /// No file: nothing to sync.
     public func syncHandle() throws -> StemSyncHandle? { nil }
+    /// No separate non-flushing path: the flushing `finalize`.
+    public func finalizeWithoutFlush() throws { try finalize() }
 }
 
 /// A named point in a Stem, in samples from the start of the Take.

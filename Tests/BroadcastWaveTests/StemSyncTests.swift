@@ -150,17 +150,45 @@ struct StemSyncTests {
         #expect(try StemWriter.readSamples(url: url, frames: 0..<(rate / 2)) == samples)
     }
 
-    @Test("Finalizing writes the final sizes and closes, with no flush", arguments: rates)
-    func finalizeDoesNotFlush(rate: Int) throws {
-        let (url, writer, flushes) = try writer("final-\(rate).wav", rate: rate)
+    @Test("Finalizing still flushes, once, with the final sizes in place, and closes", arguments: rates)
+    func finalizeFlushes(rate: Int) throws {
+        let (url, writer, _) = try writer("final-\(rate).wav", rate: rate)
+        let flushes = FlushCount()
+        // What the file declared at the moment of the flush: the final sizes, or the flush protects the old ones.
+        nonisolated(unsafe) var declaredAtFlush: UInt64?
+        writer.flush = { _ in
+            declaredAtFlush = (try? StemFile.inspect(url))?.declaredBytes
+            flushes.note()
+        }
         try Self.samples(rate / 4).withUnsafeBufferPointer { try writer.append($0) }
 
         try writer.finalize()
 
+        #expect(flushes.count == 1)
+        #expect(declaredAtFlush == UInt64(rate / 4 * StemWriter.bytesPerSample), "flushed with its final sizes in place")
+        #expect(throws: (any Error).self) { try writer.finalize() }
+    }
+
+    @Test("finalizeWithoutFlush writes the final sizes and closes, with no flush", arguments: rates)
+    func finalizeWithoutFlush(rate: Int) throws {
+        let (url, writer, flushes) = try writer("nofl-\(rate).wav", rate: rate)
+        try Self.samples(rate / 4).withUnsafeBufferPointer { try writer.append($0) }
+
+        try writer.finalizeWithoutFlush()
+
         #expect(flushes.count == 0, "the syncer, not finalize, flushes (ShowRecorder #602)")
         #expect(try StemFile.inspect(url).frameCount == UInt64(rate / 4))
         // Closed: a second finalize has no open file to write to.
-        #expect(throws: (any Error).self) { try writer.finalize() }
+        #expect(throws: (any Error).self) { try writer.finalizeWithoutFlush() }
+    }
+
+    @Test("A finalized Stem hands out no sync handle, flushed or not", arguments: [true, false])
+    func noHandleAfterFinalize(flushing: Bool) throws {
+        let (_, writer, _) = try writer("closed-\(flushing).wav", rate: 48_000)
+        #expect(try writer.syncHandle() != nil)
+        if flushing { try writer.finalize() } else { try writer.finalizeWithoutFlush() }
+
+        #expect(try writer.syncHandle() == nil)
     }
 
     @Test("Committing a header still flushes, and moves the committed count", arguments: rates)
@@ -224,42 +252,31 @@ struct StemSyncTests {
         handle.close()
     }
 
-    @Test("A Drive that refuses the full sync gets a plain fsync, and the handle says it fell back", arguments: [ENOTSUP, EINVAL])
-    func refusedFullFallsBack(refusal: Int32) throws {
+    @Test("A full sync that fails for any reason gets a plain fsync, and the handle says it fell back",
+          arguments: [ENOTSUP, EINVAL, ENOTTY, EIO])
+    func failedFullFallsBack(failure: Int32) throws {
         let recorded = RecordedSyncCalls()
-        recorded.script(.full, [refusal])
-        let (_, writer, _) = try writer("refused.wav", rate: 88_200)
+        recorded.script(.full, [failure])
+        let (_, writer, _) = try writer("refused-\(failure).wav", rate: 88_200)
         writer.syncCalls = recorded.calls
         let handle = try #require(try writer.syncHandle())
 
-        #expect(try handle.sync(.full) == .fellBack(errno: refusal))
+        #expect(try handle.sync(.full) == .fellBack(errno: failure))
         #expect(recorded.kinds == [.full, .plain])
         handle.close()
     }
 
-    @Test("Any other error from the full sync is thrown, with no fallback")
-    func failedFullThrows() throws {
+    @Test("A fallback whose fsync fails throws the fsync's error", arguments: [ENOTSUP, ENOTTY, EIO])
+    func failedFallbackThrows(failure: Int32) throws {
         let recorded = RecordedSyncCalls()
-        recorded.script(.full, [EIO])
-        let (_, writer, _) = try writer("eio.wav", rate: 44_100)
+        recorded.script(.full, [failure])
+        recorded.script(.plain, [ENOSPC])
+        let (_, writer, _) = try writer("fallback-\(failure).wav", rate: 48_000)
         writer.syncCalls = recorded.calls
         let handle = try #require(try writer.syncHandle())
 
-        #expect(throws: StemSyncError.failed(errno: EIO)) { try handle.sync(.full) }
-        #expect(recorded.kinds == [.full])
-        handle.close()
-    }
-
-    @Test("A fallback whose fsync fails throws that error")
-    func failedFallbackThrows() throws {
-        let recorded = RecordedSyncCalls()
-        recorded.script(.full, [ENOTSUP])
-        recorded.script(.plain, [EIO])
-        let (_, writer, _) = try writer("fallback-eio.wav", rate: 48_000)
-        writer.syncCalls = recorded.calls
-        let handle = try #require(try writer.syncHandle())
-
-        #expect(throws: StemSyncError.failed(errno: EIO)) { try handle.sync(.full) }
+        #expect(throws: StemSyncError.failed(errno: ENOSPC)) { try handle.sync(.full) }
+        #expect(recorded.kinds == [.full, .plain])
         handle.close()
     }
 
@@ -274,6 +291,71 @@ struct StemSyncTests {
         #expect(try handle.sync(.plain) == .synced)
         #expect(recorded.kinds == [.plain, .plain, .plain])
         handle.close()
+    }
+
+    @Test("An interrupted full sync is made again, and so is an interrupted fallback")
+    func interruptedFullRetries() throws {
+        let recorded = RecordedSyncCalls()
+        recorded.script(.full, [EINTR, 0, EINTR, EIO])
+        recorded.script(.plain, [EINTR, 0])
+        let (_, writer, _) = try writer("eintr-full.wav", rate: 96_000)
+        writer.syncCalls = recorded.calls
+        let handle = try #require(try writer.syncHandle())
+
+        #expect(try handle.sync(.full) == .synced)
+        #expect(recorded.kinds == [.full, .full])
+        #expect(try handle.sync(.full) == .fellBack(errno: EIO))
+        #expect(recorded.kinds == [.full, .full, .full, .full, .plain, .plain])
+        handle.close()
+    }
+
+    @Test("A handle that is never closed closes its descriptor when it is released")
+    func releaseCloses() throws {
+        let recorded = RecordedSyncCalls()
+        let (_, writer, _) = try writer("release.wav", rate: 44_100)
+        writer.syncCalls = recorded.calls
+        func syncAndDrop() throws {
+            let handle = try #require(try writer.syncHandle())
+            try handle.sync(.plain)
+        }
+        try syncAndDrop()
+
+        #expect(recorded.kinds == [.plain, .close])
+        try writer.finalize()
+    }
+
+    @Test("A handle syncs from another thread while the writer keeps writing, and the Stem ends whole", arguments: rates)
+    func syncWhileWriting(rate: Int) throws {
+        let (url, writer, _) = try writer("busy-\(rate).wav", rate: rate, channels: 2)
+        let handle = try #require(try writer.syncHandle())
+        let stop = FlushCount()
+        let syncs = FlushCount()
+        let failures = FlushCount()
+        let finished = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async {
+            while stop.count == 0 {
+                if (try? handle.sync(.full)) == nil { failures.note() }
+                syncs.note()
+            }
+            handle.close()
+            finished.signal()
+        }
+        let block = Self.samples(rate / 50 * 2)
+        var frames = 0
+        while frames < rate || syncs.count < 3 {
+            try block.withUnsafeBufferPointer { try writer.append($0) }
+            frames += rate / 50
+            if frames % (rate / 10) == 0 { try writer.writeSizes() }
+        }
+        stop.note()
+        finished.wait()
+        try writer.finalizeWithoutFlush()
+
+        #expect(failures.count == 0)
+        let stem = try StemFile.inspect(url)
+        #expect(stem.frameCount == UInt64(frames))
+        #expect(stem.framesOnDisk == UInt64(frames))
+        #expect(try StemWriter.readSamples(url: url, frames: 0..<(rate / 50)) == block)
     }
 
     @Test("A handle closes its descriptor once, and a sync after that makes no system call")
@@ -304,7 +386,7 @@ struct StemSyncTests {
     }
     #endif
 
-    // MARK: - Stereo pair, sinks with no file, Repair
+    // MARK: - Stereo pair, sinks with no file
 
     @Test("A stereo pair's lanes write the file's sizes and hand out a handle on its file", arguments: rates)
     func stereoLanesForward(rate: Int) throws {
@@ -327,46 +409,39 @@ struct StemSyncTests {
         #expect(try StemFile.inspect(url).declaredBytes == UInt64(frames * 2 * StemWriter.bytesPerSample))
         #expect(recorded.kinds == [.full])
         handle.close()
-        try lanes.left.finalize()
+        try lanes.left.finalizeWithoutFlush()
+        #expect(flushes.count == 0, "the lanes finalize their file without a flush")
+        #expect(try lanes.right.syncHandle() == nil, "the file is closed")
+        #expect(try StemFile.inspect(url).frameCount == UInt64(frames + 100), "the lane ahead keeps its audio")
     }
 
-    @Test("A sink with no file writes no sizes and has nothing to sync")
+    @Test("A stereo pair's lanes finalize their file with its flush")
+    func stereoLanesFlush() throws {
+        let (_, writer, flushes) = try writer("pair-flush.wav", rate: 48_000, channels: 2)
+        let lanes = StereoPair.lanes(writingTo: writer)
+        try Self.samples(4_800).withUnsafeBufferPointer { try lanes.left.append($0) }
+        try Self.samples(4_800).withUnsafeBufferPointer { try lanes.right.append($0) }
+
+        try lanes.right.finalize()
+
+        #expect(flushes.count == 1)
+    }
+
+    @Test("A sink with no file covers nothing on disk, has nothing to sync, and finalizes with its own finalize")
     func sinkWithNoFile() throws {
         final class Counting: StemSink {
             var frameCount: UInt64 = 7
+            var finalizes = 0
             func append(_ samples: UnsafeBufferPointer<Float>) throws { frameCount += UInt64(samples.count) }
             func commitHeader() throws {}
-            func finalize() throws {}
+            func finalize() throws { finalizes += 1 }
             func setMarkers(_ markers: [StemMarker]) throws -> Int { markers.count }
         }
-        let sink: any StemSink = Counting()
-        #expect(try sink.writeSizes() == 7)
+        let counting = Counting()
+        let sink: any StemSink = counting
+        #expect(try sink.writeSizes() == 0, "nothing covered on disk")
         #expect(try sink.syncHandle() == nil)
-    }
-
-    @Test("Repair syncs the Stem it filled after its final sizes are written", arguments: rates)
-    func repairSyncs(rate: Int) throws {
-        let frames = rate / 4
-        let take = Self.samples(frames)
-        let source = folder.appending(path: "source-\(rate).wav")
-        let sourceWriter = try StemWriter(url: source, info: Self.info(rate: rate))
-        try take.withUnsafeBufferPointer { try sourceWriter.append($0) }
-        try sourceWriter.finalize()
-        let target = folder.appending(path: "target-\(rate).wav")
-        let targetWriter = try StemWriter(url: target, info: Self.info(rate: rate))
-        try Array(take.prefix(frames / 2)).withUnsafeBufferPointer { try targetWriter.append($0) }
-        try targetWriter.finalize()
-
-        nonisolated(unsafe) var declaredAtSync: UInt64?
-        let recorded = RecordedSyncCalls()
-        let calls = recorded.calls
-        let watching = StemSyncCalls(
-            plain: { fd in declaredAtSync = (try? StemFile.inspect(target))?.declaredBytes; return calls.plain(fd) },
-            full: calls.full, close: calls.close)
-        try StemRepair.fill(target: target, from: source, ranges: [], length: frames, markers: [], syncCalls: watching)
-
-        #expect(recorded.kinds == [.plain, .close])
-        #expect(declaredAtSync == UInt64(frames * StemWriter.bytesPerSample), "synced with its final sizes in place")
-        #expect(try StemWriter.readSamples(url: target, frames: 0..<frames) == take)
+        try sink.finalizeWithoutFlush()
+        #expect(counting.finalizes == 1)
     }
 }
