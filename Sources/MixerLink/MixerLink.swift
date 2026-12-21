@@ -142,7 +142,12 @@ public struct SourceChange: Equatable, Sendable {
 
 /// What the Mixer routes to a USB Channel, as shown on its meter and in its Stem's name.
 public struct Source: Equatable, Sendable {
+    /// The name as the Mixer has it. Unchanged by the icon-suffix rule: write this to Take.json.
     public var name: String
+    /// The name to show and to name a Stem file after (ShowRecorder #1386). The same as `name` except on an X Air whose
+    /// names end in the icon number Mixing Station adds ("vibes_16" shows as "vibes"). Set along with the other
+    /// Sources by `ChannelDisplayNames.apply(to:family:)`; a Source made here shows its `name`.
+    public var displayName: String
     public var color: MixerColor
     /// False when the Mixer had no name for it and `name` is the USB Channel default ("USB 07").
     public var hasMixerName: Bool
@@ -158,6 +163,7 @@ public struct Source: Equatable, Sendable {
 
     public init(name: String, color: MixerColor, hasMixerName: Bool = true, isMuted: Bool? = nil, fader: Float? = nil, inputSource: Int? = nil) {
         self.name = name
+        self.displayName = name
         self.color = color
         self.hasMixerName = hasMixerName
         self.isMuted = isMuted
