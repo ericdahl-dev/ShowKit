@@ -113,9 +113,12 @@ public protocol MixerDriver: Sendable {
     func sourceChanges() -> AsyncStream<SourceChange>
     /// The Mixer's preamp control, which Mix Hold and auto-gain use (#442); nil when this driver can't set gain.
     var gainControl: (any GainControl)? { get }
+    /// Whose naming habits the Sources' names follow, for `Source.displayName` (ShowRecorder #1386).
+    var channelNameFamily: ChannelNameFamily { get }
 }
 
 extension MixerDriver {
+    public var channelNameFamily: ChannelNameFamily { .other }
     public var gainControl: (any GainControl)? { nil }
 }
 

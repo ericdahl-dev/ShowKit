@@ -35,6 +35,9 @@ public enum MixerFamily: Sendable, Equatable, CaseIterable {
 
     private static let wingSwitch = Mutex(false)
 
+    /// How this family's channel names are shown (ShowRecorder #1386).
+    public var channelNameFamily: ChannelNameFamily { self == .xAir ? .xAir : .other }
+
     public init?(audioInterfaceName name: String) {
         self.init(audioInterfaceName: name, offering: Self.allCases)
     }
