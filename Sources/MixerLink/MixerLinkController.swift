@@ -58,6 +58,8 @@ public final class MixerLinkController {
     /// Told once each time `connect` brings the Link up: a new connection, never a renewal bringing a dropped Link
     /// back (ADR 0007, #1026).
     @ObservationIgnored public var onConnected: (MixerIdentity) -> Void = { _ in }
+    /// Stub.
+    @ObservationIgnored public var onConnectFailed: (_ address: String, MixerLinkProblem) -> Void = { _, _ in }
     @ObservationIgnored private let retryDelay: Duration
     @ObservationIgnored private let makeDriver: @Sendable (MixerEndpoint, Duration) -> any MixerDriver
 

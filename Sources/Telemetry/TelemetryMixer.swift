@@ -89,3 +89,13 @@ enum TelemetryText {
     /// counts a zero-width space), so a field is read the same on every platform.
     static let padding = CharacterSet(charactersIn: " \t\r\n\0")
 }
+
+/// Why a Mixer Link connect failed, as mixer_link_failed sends it (#97). Stub.
+public enum MixerLinkFailureReason: String, CaseIterable, Sendable {
+    case timeout = "x"
+    case noMixerFound = "x1"
+    case refused = "x2"
+    case wrongFamily = "x3"
+    case networkUnavailable = "x4"
+    case other = "x5"
+}

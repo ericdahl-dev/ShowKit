@@ -19,6 +19,7 @@ public enum TelemetryEvent: Equatable, Sendable {
     /// The Mixer Link came up: the family that reads the Mixer's model, and its model and firmware, each through its
     /// fixed list (#97). Never its network name, serial or address.
     case mixerLinkConnected(mixerFamily: String, mixerModel: TelemetryMixerModel, firmware: TelemetryFirmware)
+    case mixerLinkFailed(reason: MixerLinkFailureReason)
     case trialStarted
     case proBought
 
@@ -32,6 +33,7 @@ public enum TelemetryEvent: Equatable, Sendable {
         case .driveConnected: "drive_connected"
         case .driveLost: "drive_lost"
         case .mixerLinkConnected: "mixer_link_connected"
+        case .mixerLinkFailed: "mixer_link_failed_stub"
         case .trialStarted: "trial_started"
         case .proBought: "pro_bought"
         }
@@ -55,6 +57,8 @@ public enum TelemetryEvent: Equatable, Sendable {
                 "mixer_family": .string(mixerFamily), "mixer_model": .string(mixerModel.rawValue),
                 "firmware": .string(firmware.rawValue),
             ]
+        case .mixerLinkFailed:
+            return [:]
         case .appOpened, .showCreated, .showDeleted, .driveConnected, .driveLost, .trialStarted, .proBought:
             return [:]
         }
