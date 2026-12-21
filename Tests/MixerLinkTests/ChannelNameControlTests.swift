@@ -42,6 +42,7 @@ struct ChannelNameControlTests {
         var state = FakeXAirMixer.State()
         state.channels[2].name = "Kick"
         state.echoesSets = echoesSets
+        state.echoesSetsWithoutArguments = echoesSets
         return state
     }
 
@@ -86,7 +87,7 @@ struct ChannelNameControlTests {
         try await Self.readSetReadRestore(driver, mixer)
     }
 
-    @Test("X Air that echoes every set, as a real XR18 does: the echo is never read as the name")
+    @Test("X Air that sends sets back, pushed with their value as a real XR18 does or with no arguments: never read as the name")
     func xAirEchoes() async throws {
         let mixer = try await FakeXAirMixer(Self.xAirState(echoesSets: true))
         try await Self.readSetReadRestore(Self.xAir(mixer), mixer)
@@ -106,6 +107,7 @@ struct ChannelNameControlTests {
     func x32Echoes() async throws {
         var state = Self.x32State()
         state.echoesSets = true
+        state.echoesSetsWithoutArguments = true
         let mixer = try await FakeXAirMixer(state)
         try await Self.readSetReadRestore(Self.x32(mixer), mixer)
     }

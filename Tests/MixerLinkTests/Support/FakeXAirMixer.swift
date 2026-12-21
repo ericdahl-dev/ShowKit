@@ -80,8 +80,13 @@ final class FakeXAirMixer: Sendable {
         var silentAddresses: Set<String> = []
         /// Sets the mixer takes no notice of (still echoed and listed in `writes`), as one lost on the network.
         var ignoredSets: Set<String> = []
-        /// Like the real XR18 (firmware 1.26): every set is echoed back to its sender, with no arguments.
+        /// Like the real XR18 (firmware 1.26): a set is pushed back to every client whose /xremote is still running, as a
+        /// normal message with its value at the address set (`/routing/usb/05/pos ,i 8`). A client that hasn't
+        /// subscribed gets nothing back.
         var echoesSets = false
+        /// Echoes every set to its sender with no arguments. Not seen on a real XR18 (firmware 1.26); kept so the
+        /// client's guard against such an echo stays tested.
+        var echoesSetsWithoutArguments = false
         /// Like the real XR18 in #688: a preamp gain set (`/headamp/…/gain`) takes effect only once the desk has answered
         /// this many more queries; until then a query of it answers the old gain. Every other set applies at once.
         var gainLag = 0
@@ -246,8 +251,8 @@ final class FakeXAirMixer: Sendable {
                     if state.withLock({ $0.answers }) { subscribe(connection) }
                     state.withLock { $0.queries.append("/xremote") }
                 } else if let data, let message = try? OSCMessage(decoding: Array(data)), let value = message.arguments.first {
-                    // A set: remember it; the X32 answers nothing, the XR18 echoes the address with no arguments.
-                    let echo = state.withLock { state -> Bool in
+                    // A set: remember it. The X32 answers nothing; the XR18 pushes it to subscribers (`echoesSets`).
+                    let (pushes, echoesBare) = state.withLock { state -> (Bool, Bool) in
                         Self.applyDueFaders(&state)
                         state.writes.append((message.address, value))
                         if state.ignoredSets.contains(message.address) {
@@ -264,9 +269,10 @@ final class FakeXAirMixer: Sendable {
                         }
                         state.history.append(state.set)
                         if let limit = state.stopsAnsweringAfterWrites, state.writes.count >= limit { state.answers = false }
-                        return state.echoesSets
+                        return (state.echoesSets, state.echoesSetsWithoutArguments)
                     }
-                    if echo { connection.send(content: Data(OSCMessage(message.address).encoded()), completion: .contentProcessed { _ in }) }
+                    if echoesBare { connection.send(content: Data(OSCMessage(message.address).encoded()), completion: .contentProcessed { _ in }) }
+                    if pushes { push(OSCMessage(message.address, [value])) }
                 } else if let data, let query = try? OSCMessage(decoding: Array(data)), let reply = reply(to: query) {
                     connection.send(content: Data(reply.encoded()), completion: .contentProcessed { _ in })
                 }

@@ -27,7 +27,7 @@ struct USBRoutingControlTests {
     static func xAirState(_ routing: [[Int32]]) -> FakeXAirMixer.State {
         var state = FakeXAirMixer.State()
         state.usbRouting = routing
-        state.echoesSets = true   // the real XR18 echoes every set
+        state.echoesSets = true   // as the real XR18: pushed back to a subscribed sender only
         return state
     }
 
