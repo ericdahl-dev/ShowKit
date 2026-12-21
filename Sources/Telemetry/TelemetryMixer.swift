@@ -47,8 +47,9 @@ public struct TelemetryMixerModel: Equatable, Hashable, Sendable {
 }
 
 /// The Mixer's firmware version as mixer_link_connected sends it (#97): a version number, or `other`. Kept only when
-/// it is 1 to 4 groups of 1 to 3 ASCII digits joined by dots, with an optional leading "v" or "V"
-/// (`^[Vv]?[0-9]{1,3}(\.[0-9]{1,3}){0,3}$`), so at most 16 characters. A WING's build string
+/// it is 1 to 3 groups of 1 to 3 ASCII digits joined by dots, with an optional leading "v" or "V"
+/// (`^[Vv]?[0-9]{1,3}(\.[0-9]{1,3}){0,2}$`), so at most 12 characters. Never four groups, so an IPv4 address can't be
+/// one. A WING's build string
 /// ("1.07.2-40-g1b1b292b:develop") keeps only what comes before its first dash, and only when that alone is a version.
 /// Anything else, a name included, is `other`. Digits from other scripts never count.
 public struct TelemetryFirmware: Equatable, Hashable, Sendable {
@@ -70,12 +71,12 @@ public struct TelemetryFirmware: Equatable, Hashable, Sendable {
         self = Self.isVersion(head) ? TelemetryFirmware(kept: head) : .other
     }
 
-    /// `^[Vv]?[0-9]{1,3}(\.[0-9]{1,3}){0,3}$`, on Unicode scalars, so only ASCII digits match.
+    /// `^[Vv]?[0-9]{1,3}(\.[0-9]{1,3}){0,2}$`, on Unicode scalars, so only ASCII digits match.
     static func isVersion(_ text: String) -> Bool {
         var scalars = Substring(text).unicodeScalars[...]
         if let first = scalars.first, first == "v" || first == "V" { scalars = scalars.dropFirst() }
         let groups = scalars.split(separator: ".", omittingEmptySubsequences: false)
-        guard (1...4).contains(groups.count) else { return false }
+        guard (1...3).contains(groups.count) else { return false }
         return groups.allSatisfy { group in
             (1...3).contains(group.count) && group.allSatisfy { ("0"..."9").contains($0) }
         }
