@@ -82,6 +82,8 @@ final class FakeXAirMixer: Sendable {
         var ignoredSets: Set<String> = []
         /// Like the real XR18 (firmware 1.26): every set is echoed back to its sender, with no arguments.
         var echoesSets = false
+        /// Not yet used.
+        var echoesSetsWithoutArguments = false
         /// Like the real XR18 in #688: a preamp gain set (`/headamp/…/gain`) takes effect only once the desk has answered
         /// this many more queries; until then a query of it answers the old gain. Every other set applies at once.
         var gainLag = 0
