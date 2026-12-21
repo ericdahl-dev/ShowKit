@@ -9,14 +9,15 @@ public enum StemRepair {
 
     /// Copies `ranges` (in frames) from `source` into `target`, and extends `target` to `length` frames
     /// from `source` if it ended early. Frames `source` doesn't have are left as they are in `ranges`, and written as silence past the end of `target`. Then writes
-    /// `markers` and finalizes `target`, so the two Stems end byte-identical.
+    /// `markers`, finalizes `target` and syncs it to the disk, so the two Stems end byte-identical.
+    /// - Parameter syncCalls: how the final sync reaches the disk; tests swap it.
     /// - Parameter sourceStart: the Take frame `source`'s first frame is: 0 for a Copy, where a Drive only Take's
     ///   Device stand-in began for one (#196). Frames are always Take frames.
     /// - Parameter shouldStop: asked before each piece; when it says to stop, this throws `Stopped`, leaving `target`
     ///   with what was written so far and its header as it was.
     public static func fill(
         target: URL, from source: URL, sourceStart: Int = 0, ranges: [Range<Int>], length: Int, markers: [StemMarker],
-        shouldStop: () -> Bool = { false }
+        shouldStop: () -> Bool = { false }, syncCalls: StemSyncCalls = .system
     ) throws {
         func read(_ part: Range<Int>) throws -> [Float] {
             try StemWriter.readSamples(url: source, frames: (part.lowerBound - sourceStart)..<(part.upperBound - sourceStart))

@@ -229,7 +229,8 @@ public final class StemWriter: StemSink {
     }
 
     /// Rewrites the chunk sizes to cover every sample appended so far and flushes to disk.
-    /// If the app dies later, the file still plays up to this point.
+    /// If the app dies later, the file still plays up to this point. Repair and other one-off writers use it; the Take
+    /// writer writes the sizes with `writeSizes()` and leaves the flush to its syncer (ShowRecorder #602).
     public func commitHeader() throws {
         let end = try handle.offset()
         try writeSizes(dataBytes: frameCount * UInt64(bytesPerFrame), riffEnd: end)
@@ -238,7 +239,27 @@ public final class StemWriter: StemSink {
         try handle.seek(toOffset: end)
     }
 
-    /// Writes the final chunk sizes and closes the file.
+    /// Rewrites the chunk sizes (RIFF and data, or `ds64` in an RF64 Stem) to cover every frame appended so far, without
+    /// flushing, and returns that frame count (ShowRecorder #602). The sizes are on the disk only once a sync of this file
+    /// has finished after this call (`syncHandle()`). `committedFrameCount` doesn't move. Writing carries on at the end.
+    @discardableResult
+    public func writeSizes() throws -> UInt64 {
+        0  // Red stub: writes nothing yet.
+    }
+
+    /// How a sync handle reaches the disk: the real system calls, or a test's (ShowRecorder #602). Read when a handle is
+    /// made.
+    public var syncCalls: StemSyncCalls = .system
+
+    /// A handle that syncs this Stem from another thread (ShowRecorder #602). It holds its own `dup()` of the file's
+    /// descriptor, so it still syncs after `finalize` closes the file; whoever takes it closes it.
+    public func syncHandle() throws -> StemSyncHandle? {
+        try StemSyncHandle(duplicating: handle.fileDescriptor, calls: syncCalls)
+    }
+
+    /// Writes the final chunk sizes and closes the file. It doesn't flush (ShowRecorder #602): sync through a handle taken
+    /// before, or call `commitHeader()` first, for the sizes and the last samples to be on the disk. Only a promotion to
+    /// RF64 here (the pad byte reaching the limit) flushes, as every promotion does.
     public func finalize() throws {
         let dataBytes = frameCount * UInt64(bytesPerFrame)
         // A commitHeader or setMarkers that threw can leave the position inside the header (#878).
@@ -249,10 +270,7 @@ public final class StemWriter: StemSink {
             try handle.write(contentsOf: [0])
         }
         try writeSizes(dataBytes: dataBytes, riffEnd: try handle.offset())
-        // Flushed before it is closed: a Drive pulled right after a normal Stop would otherwise lose up to the last couple of
-        // seconds and the header that says how long the Stem is, with no Gap recorded (#602).
         do { try flush(handle) } catch {
-            // The disk didn't take it: the error goes to the caller (the Copy fails), and the file is still closed.
             try? handle.close()
             throw error
         }
@@ -412,8 +430,19 @@ public protocol StemSink: AnyObject {
     var frameCount: UInt64 { get }
     func append(_ samples: UnsafeBufferPointer<Float>) throws
     func commitHeader() throws
+    /// Writes the sizes covering the frames in the file, without flushing, and returns those frames (ShowRecorder #602).
+    @discardableResult func writeSizes() throws -> UInt64
+    /// A handle that syncs the file from another thread, or nil when there is no file to sync (ShowRecorder #602).
+    func syncHandle() throws -> StemSyncHandle?
     func finalize() throws
     @discardableResult func setMarkers(_ markers: [StemMarker]) throws -> Int
+}
+
+extension StemSink {
+    /// A sink with no file has no sizes to write: its frames, as they are.
+    @discardableResult public func writeSizes() throws -> UInt64 { frameCount }
+    /// A sink with no file has nothing to sync. A sink that wraps a Stem (ShowRecorder's `StandInSink`) must forward this.
+    public func syncHandle() throws -> StemSyncHandle? { nil }
 }
 
 /// A named point in a Stem, in samples from the start of the Take.
