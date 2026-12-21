@@ -2,6 +2,7 @@
 import AutoGain
 import Foundation
 import MixerLink
+import Synchronization
 import Telemetry
 import Testing
 
@@ -193,6 +194,117 @@ struct MixerLinkFailedSessionTests {
         #expect(Self.failures(sent) == [Self.failed(.networkUnavailable)])
     }
 
+    // MARK: Two Template loads at once: each holds and resolves only its own failure
+
+    /// A session whose Mixers answer by host: 10.0.0.20 as `saved`, 10.0.0.30 as `found`, any other host as `other`
+    /// (a Mixer named Monitors, answering). Find Mixers finds FOH at 10.0.0.30, once `scanGate` (if any) opens.
+    func overlapSession(saved: FakeMixerDriver, found: FakeMixerDriver, other: FakeMixerDriver? = nil,
+                        scanGate: ScanGate? = nil, sent: @escaping (TelemetryEvent) -> Void) -> MixerSession {
+        let other = other ?? Self.answering(nil, named: "Monitors")
+        let link = MixerLinkController(renewEvery: .seconds(60), retryDelay: .milliseconds(1), makeDriver: { endpoint, _ in
+            switch endpoint.host {
+            case "10.0.0.20": saved
+            case "10.0.0.30": found
+            default: other
+            }
+        })
+        let store = UserDefaults(suiteName: "MixerLinkFailedSessionTests-\(UUID().uuidString)")!
+        let session = MixerSession(link: link, store: store,
+                                   network: { ScanRange(address: "10.0.0.2", netmask: "255.255.255.0") },
+                                   scan: { _ in
+                                       await scanGate?.pass()
+                                       return Self.fohAt30
+                                   })
+        session.sendEvent = sent
+        return session
+    }
+
+    /// A Mixer named `name` that answers, or fails with `problem`.
+    static func answering(_ problem: MixerLinkProblem?, named name: String) -> FakeMixerDriver {
+        var state = FakeMixerDriver.State()
+        state.identity = MixerIdentity(networkName: name, model: "XR18", firmware: "1.22")
+        state.problem = problem
+        return FakeMixerDriver(state)
+    }
+
+    /// The saved address's Mixer, slow to answer until released, then timing out.
+    static func slowTimingOut() -> FakeMixerDriver {
+        var state = FakeMixerDriver.State()
+        state.problem = .noReply(host: "10.0.0.20")
+        state.holdsIdentify = true
+        return FakeMixerDriver(state)
+    }
+
+    @Test("A second Template that links while the first searches by name: the first's timed-out saved address sends nothing")
+    func overlappingLoadsBothLink() async {
+        var sent: [TelemetryEvent] = []
+        let gate = ScanGate()
+        let session = overlapSession(saved: Self.answering(.noReply(host: "10.0.0.20")), found: Self.answering(nil),
+                                     scanGate: gate) { sent.append($0) }
+        await session.ready(interfaceName: "XR18", usbChannelCount: 18)
+        // The first load's saved address times out, and its name search waits.
+        let first = Task { await session.follow(mixerAt: "10.0.0.20", named: "FOH") }
+        #expect(await eventually { gate.waiting == 1 })
+        // The second load links its own Mixer and finishes first.
+        await session.follow(mixerAt: "10.0.0.40", named: "Monitors")
+        #expect(session.identity?.networkName == "Monitors")
+        // The first load's name search finds its Mixer and links it.
+        gate.open()
+        await first.value
+        #expect(session.identity?.networkName == "FOH")
+        #expect(Self.failures(sent).isEmpty)
+    }
+
+    @Test("A second Template that finishes first doesn't end the first one's hold: its timeout, then a Link, sends nothing")
+    func overlappingLoadsSecondEndsFirst() async {
+        var sent: [TelemetryEvent] = []
+        let slow = Self.slowTimingOut()
+        let session = overlapSession(saved: slow, found: Self.answering(nil)) { sent.append($0) }
+        await session.ready(interfaceName: "XR18", usbChannelCount: 18)
+        // The first load waits on its saved address.
+        let first = Task { await session.follow(mixerAt: "10.0.0.20", named: "FOH") }
+        #expect(await eventually { slow.state.withLock { $0.identifies } == 1 })
+        // A second load, of a Template with no Mixer, starts and ends meanwhile.
+        await session.follow(mixerAt: "", named: nil)
+        // The saved address times out; the name search then links the Mixer.
+        slow.releaseIdentify()
+        await first.value
+        #expect(session.identity?.networkName == "FOH")
+        #expect(Self.failures(sent).isEmpty)
+    }
+
+    @Test("A second Template that finishes first doesn't end the first one's hold: both its failures send one, the last")
+    func overlappingLoadsFirstFailsTwice() async {
+        var sent: [TelemetryEvent] = []
+        let slow = Self.slowTimingOut()
+        let session = overlapSession(saved: slow, found: Self.answering(.networkUnreachable)) { sent.append($0) }
+        await session.ready(interfaceName: "XR18", usbChannelCount: 18)
+        let first = Task { await session.follow(mixerAt: "10.0.0.20", named: "FOH") }
+        #expect(await eventually { slow.state.withLock { $0.identifies } == 1 })
+        await session.follow(mixerAt: "", named: nil)
+        slow.releaseIdentify()
+        await first.value
+        #expect(Self.failures(sent) == [Self.failed(.networkUnavailable)])
+    }
+
+    @Test("A second Template that fails while the first searches sends its own failure; the first's, then linked, sends none")
+    func overlappingLoadsSecondFails() async {
+        var sent: [TelemetryEvent] = []
+        let gate = ScanGate()
+        let session = overlapSession(saved: Self.answering(.noReply(host: "10.0.0.20")), found: Self.answering(nil),
+                                     other: Self.answering(.networkUnreachable), scanGate: gate) { sent.append($0) }
+        await session.ready(interfaceName: "XR18", usbChannelCount: 18)
+        let first = Task { await session.follow(mixerAt: "10.0.0.20", named: "FOH") }
+        #expect(await eventually { gate.waiting == 1 })
+        // The second load's own Mixer doesn't answer: its failure is sent when it ends.
+        await session.follow(mixerAt: "10.0.0.40", named: nil)
+        #expect(Self.failures(sent) == [Self.failed(.networkUnavailable)])
+        gate.open()
+        await first.value
+        #expect(session.identity?.networkName == "FOH")
+        #expect(Self.failures(sent) == [Self.failed(.networkUnavailable)])
+    }
+
     @Test("A new Ready USB device starts a new chain: a failure at the same host counts again")
     func newChainOnNewDevice() async {
         var state = FakeMixerDriver.State()
@@ -219,6 +331,27 @@ struct MixerLinkFailedSessionTests {
           ])
     func mapping(problem: MixerLinkProblem, reason: MixerLinkFailureReason) {
         #expect(MixerLinkFailureReason(problem) == reason)
+    }
+}
+
+/// Holds a Find Mixers scan until a test opens it, so a Template load can be caught mid-search.
+final class ScanGate: Sendable {
+    private let state = Mutex((opened: false, waiting: 0))
+
+    /// How many scans are waiting.
+    var waiting: Int { state.withLock { $0.waiting } }
+
+    /// Waits until the gate is open.
+    func pass() async {
+        state.withLock { $0.waiting += 1 }
+        while !state.withLock({ $0.opened }) {
+            try? await Task.sleep(for: .milliseconds(1))
+        }
+        state.withLock { $0.waiting -= 1 }
+    }
+
+    func open() {
+        state.withLock { $0.opened = true }
     }
 }
 #endif
