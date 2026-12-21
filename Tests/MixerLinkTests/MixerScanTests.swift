@@ -201,15 +201,17 @@ struct MixerScanTests {
         #expect(report.networks.map(\.identified) == [0])
     }
 
-    @Test("A send the system refuses is counted by its errno: the broadcast address without SO_BROADCAST is EACCES")
+    @Test("A send the system refuses is counted by its errno, not as sent: the broadcast address, without SO_BROADCAST")
     func reportCountsSendFailuresByErrno() async throws {
         var state = FakeXAirMixer.State()
         state.answers = false
         let mixer = try await FakeXAirMixer(state)
         let report = await MixerScanner.report(hosts: ["255.255.255.255"], ports: [mixer.port], timeout: .milliseconds(300))
         let outcome = try #require(report.networks.first)
+        // Which errno depends on the system (EACCES on Linux, EHOSTUNREACH on the macOS runner); one refusal, counted.
         #expect(outcome.sent == 0)
-        #expect(outcome.sendFailures == [EACCES: 1])
+        #expect(outcome.sendFailures.values.reduce(0, +) == 1)
+        #expect(outcome.sendFailures.keys.allSatisfy { $0 != 0 })
         #expect(outcome.end == .listened)
     }
 
