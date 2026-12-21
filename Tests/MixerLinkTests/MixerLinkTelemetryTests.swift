@@ -70,26 +70,44 @@ struct MixerLinkTelemetryTests {
         ]])
     }
 
-    @Test("A WING named with a comma shifts its reply's fields, and neither the name nor its serial is sent",
-          arguments: ["WING,10.0.0.5,FOH, Main,ngc-full,123,3.1.1", "WING,10.0.0.5,Eric,1.22,ngc-full,S1234,3.1.1",
+    @Test("A WING named with commas keeps the name whole: its model and firmware are sent, never its name or serial (#106)",
+          arguments: ["WING,10.0.0.5,FOH, Main,ngc-full,123,3.1.1", "WING,10.0.0.5,Nora,1.22,ngc-full,S1234,3.1.1",
                       "WING,10.0.0.5,A,B,C,D,ngc-full,S1,3.1.1"])
     func wingCommaName(reply: String) throws {
         let identity = try #require(MixerProbe.wing.identity(Array(reply.utf8)))
+        #expect(identity.networkName.contains(","), "the whole name stays in the network name, which is never sent")
         let model = TelemetryMixerModel(reported: identity.model)
         let firmware = TelemetryFirmware(reported: identity.firmware)
-        #expect(model == .other)
-        #expect(firmware == .other)
+        #expect(model.rawValue == "WING")
+        #expect(firmware.rawValue == "3.1.1")
     }
 
-    @Test("A WING named to put its address in the firmware field sends other, not the address")
+    @Test("What a name's commas used to shift into the model field is still sent as other",
+          arguments: [" Main", "1.22", "B", "Nora", "S1234", "10.0.0.5"])
+    func shiftedModel(field: String) {
+        #expect(TelemetryMixerModel(reported: field) == .other)
+    }
+
+    @Test("What a name's commas used to shift into the firmware field is still sent as other",
+          arguments: ["123,3.1.1", "S1234,3.1.1", "C,D,ngc-full,S1,3.1.1", "10.0.0.5-x,ngc-full,S123,3.1.1", "10.0.0.5-x",
+                      "10.0.0.5", "S1234"])
+    func shiftedFirmware(field: String) {
+        #expect(TelemetryFirmware(reported: field) == .other)
+    }
+
+    @Test("A WING named to put an address where the firmware was keeps it in the name; an address as firmware is other")
     func wingAddressInFirmware() throws {
-        // The name "FOH,ngc-full,S1,10.0.0.5-x" shifts the fields, so the firmware field reads "10.0.0.5-x,…" and its
-        // head before the first dash is the address.
+        // The name "FOH,ngc-full,S1,10.0.0.5-x" once shifted the fields so the firmware field read "10.0.0.5-x,…". Read
+        // from both ends (#106), it is all name, and the firmware is the last field.
         let reply = "WING,10.0.0.5,FOH,ngc-full,S1,10.0.0.5-x,ngc-full,S123,3.1.1"
         let identity = try #require(MixerProbe.wing.identity(Array(reply.utf8)))
-        #expect(identity.firmware.hasPrefix("10.0.0.5-x"))
-        #expect(TelemetryFirmware(reported: identity.firmware) == .other)
-        #expect(TelemetryMixerModel(reported: identity.model).rawValue == "WING", "the shifted model is still a model code")
+        #expect(identity.networkName == "FOH,ngc-full,S1,10.0.0.5-x")
+        #expect(TelemetryFirmware(reported: identity.firmware).rawValue == "3.1.1")
+        #expect(TelemetryMixerModel(reported: identity.model).rawValue == "WING")
+        // A reply whose own firmware field is the address, with its head before the first dash an address.
+        let addressed = try #require(MixerProbe.wing.identity(Array("WING,10.0.0.5,FOH,ngc-full,S1,10.0.0.5-x".utf8)))
+        #expect(addressed.firmware == "10.0.0.5-x")
+        #expect(TelemetryFirmware(reported: addressed.firmware) == .other)
     }
 
     @Test("A WING's plain reply sends its model and the version from its build string")
