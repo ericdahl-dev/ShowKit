@@ -47,13 +47,13 @@ public enum StereoPair {
 
         /// Closes the file once, whichever lane asks first. A lane that is ahead (a Copy that failed mid-block) keeps its
         /// audio: the other channel is silence there.
-        func finalize(flushing: Bool) throws {
+        func finalize() throws {
             guard !finalized else { return }
             finalized = true
             let longest = max(pending[0].count, pending[1].count)
             for side in 0..<2 { pending[side] += [Float](repeating: 0, count: longest - pending[side].count) }
             try writeWholeFrames()
-            if flushing { try file.finalize() } else { try file.finalizeWithoutFlush() }
+            try file.finalize()
         }
     }
 
@@ -75,8 +75,7 @@ public enum StereoPair {
         /// The file's frames: those this lane holds for the other one aren't in it yet.
         @discardableResult func writeSizes() throws -> UInt64 { try pair.file.writeSizes() }
         func syncHandle() throws -> StemSyncHandle? { try pair.file.syncHandle() }
-        func finalize() throws { try pair.finalize(flushing: true) }
-        func finalizeWithoutFlush() throws { try pair.finalize(flushing: false) }
+        func finalize() throws { try pair.finalize() }
         @discardableResult func setMarkers(_ markers: [StemMarker]) throws -> Int { try pair.file.setMarkers(markers) }
     }
 }

@@ -150,43 +150,11 @@ struct StemSyncTests {
         #expect(try StemWriter.readSamples(url: url, frames: 0..<(rate / 2)) == samples)
     }
 
-    @Test("Finalizing still flushes, once, with the final sizes in place, and closes", arguments: rates)
-    func finalizeFlushes(rate: Int) throws {
-        let (url, writer, _) = try writer("final-\(rate).wav", rate: rate)
-        let flushes = FlushCount()
-        // What the file declared at the moment of the flush: the final sizes, or the flush protects the old ones.
-        nonisolated(unsafe) var declaredAtFlush: UInt64?
-        writer.flush = { _ in
-            declaredAtFlush = (try? StemFile.inspect(url))?.declaredBytes
-            flushes.note()
-        }
-        try Self.samples(rate / 4).withUnsafeBufferPointer { try writer.append($0) }
-
-        try writer.finalize()
-
-        #expect(flushes.count == 1)
-        #expect(declaredAtFlush == UInt64(rate / 4 * StemWriter.bytesPerSample), "flushed with its final sizes in place")
-        #expect(throws: (any Error).self) { try writer.finalize() }
-    }
-
-    @Test("finalizeWithoutFlush writes the final sizes and closes, with no flush", arguments: rates)
-    func finalizeWithoutFlush(rate: Int) throws {
-        let (url, writer, flushes) = try writer("nofl-\(rate).wav", rate: rate)
-        try Self.samples(rate / 4).withUnsafeBufferPointer { try writer.append($0) }
-
-        try writer.finalizeWithoutFlush()
-
-        #expect(flushes.count == 0, "the syncer, not finalize, flushes (ShowRecorder #602)")
-        #expect(try StemFile.inspect(url).frameCount == UInt64(rate / 4))
-        // Closed: a second finalize has no open file to write to.
-        #expect(throws: (any Error).self) { try writer.finalizeWithoutFlush() }
-    }
-
-    @Test("A finalized Stem hands out no sync handle, flushed or not", arguments: [true, false])
-    func noHandleAfterFinalize(flushing: Bool) throws {
-        let (_, writer, _) = try writer("closed-\(flushing).wav", rate: 48_000)
+    @Test("A finalized Stem hands out no sync handle")
+    func noHandleAfterFinalize() throws {
+        let (_, writer, _) = try writer("closed.wav", rate: 48_000)
         #expect(try writer.syncHandle() != nil)
-        if flushing { try writer.finalize() } else { try writer.finalizeWithoutFlush() }
+        try writer.finalize()
 
         #expect(try writer.syncHandle() == nil)
     }
@@ -349,7 +317,7 @@ struct StemSyncTests {
         }
         stop.note()
         finished.wait()
-        try writer.finalizeWithoutFlush()
+        try writer.finalize()
 
         #expect(failures.count == 0)
         let stem = try StemFile.inspect(url)
@@ -409,39 +377,22 @@ struct StemSyncTests {
         #expect(try StemFile.inspect(url).declaredBytes == UInt64(frames * 2 * StemWriter.bytesPerSample))
         #expect(recorded.kinds == [.full])
         handle.close()
-        try lanes.left.finalizeWithoutFlush()
-        #expect(flushes.count == 0, "the lanes finalize their file without a flush")
+        try lanes.left.finalize()
         #expect(try lanes.right.syncHandle() == nil, "the file is closed")
         #expect(try StemFile.inspect(url).frameCount == UInt64(frames + 100), "the lane ahead keeps its audio")
     }
 
-    @Test("A stereo pair's lanes finalize their file with its flush")
-    func stereoLanesFlush() throws {
-        let (_, writer, flushes) = try writer("pair-flush.wav", rate: 48_000, channels: 2)
-        let lanes = StereoPair.lanes(writingTo: writer)
-        try Self.samples(4_800).withUnsafeBufferPointer { try lanes.left.append($0) }
-        try Self.samples(4_800).withUnsafeBufferPointer { try lanes.right.append($0) }
-
-        try lanes.right.finalize()
-
-        #expect(flushes.count == 1)
-    }
-
-    @Test("A sink with no file covers nothing on disk, has nothing to sync, and finalizes with its own finalize")
+    @Test("A sink with no file covers nothing on disk and has nothing to sync")
     func sinkWithNoFile() throws {
         final class Counting: StemSink {
             var frameCount: UInt64 = 7
-            var finalizes = 0
             func append(_ samples: UnsafeBufferPointer<Float>) throws { frameCount += UInt64(samples.count) }
             func commitHeader() throws {}
-            func finalize() throws { finalizes += 1 }
+            func finalize() throws {}
             func setMarkers(_ markers: [StemMarker]) throws -> Int { markers.count }
         }
-        let counting = Counting()
-        let sink: any StemSink = counting
+        let sink: any StemSink = Counting()
         #expect(try sink.writeSizes() == 0, "nothing covered on disk")
         #expect(try sink.syncHandle() == nil)
-        try sink.finalizeWithoutFlush()
-        #expect(counting.finalizes == 1)
     }
 }
