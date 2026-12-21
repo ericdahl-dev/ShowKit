@@ -177,7 +177,7 @@ public final class MixerLinkController {
             Task { @MainActor in
                 // Only the Link's current binding speaks for it, and only what it holds now: these hops aren't ordered,
                 // so a quick unplug and replug mustn't end on the older one.
-                guard let self, let binding else { return }
+                guard let self, let binding, self.binding === binding else { return }
                 self.bindingChanged(to: binding.interfaceName)
             }
         }
