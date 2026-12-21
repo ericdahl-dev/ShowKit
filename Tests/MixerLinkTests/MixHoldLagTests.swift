@@ -17,6 +17,7 @@ struct MixHoldLagTests {
     static func desk(_ state: FakeXAirMixer.State = FakeXAirMixer.State(), headamp: Int, gainDb: Double, faderDb: Double) -> FakeXAirMixer.State {
         var state = state
         state.echoesSets = true
+        state.echoesSetsWithoutArguments = true
         state.gainLag = 2
         state.headampGains[headamp] = X32Values.headampGain.oscFloat(gainDb)
         state.channels[0].fader = X32Values.fader.oscFloat(faderDb)

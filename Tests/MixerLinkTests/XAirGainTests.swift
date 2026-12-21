@@ -9,10 +9,12 @@ import Testing
 @Suite("X-Air gain")
 struct XAirGainTests {
     /// Channel 1 like Eric's XR18: preamp 1 at +14.5, gate -18.5, compressor -25, fader -6.2, send 7 (FX 1) at -8.5
-    /// PRE, every other send off. Like the real desk, it echoes each set.
+    /// PRE, every other send off. Like the real desk, it pushes each set back to a subscribed sender; it also echoes
+    /// each with no arguments, which a real XR18 wasn't seen to do, so the client's guard stays tested.
     static func kickDesk() -> FakeXAirMixer.State {
         var state = FakeXAirMixer.State()
         state.echoesSets = true
+        state.echoesSetsWithoutArguments = true
         state.usbRouting = (0..<18).map { [Int32($0), 0] }
         state.headampGains[1] = 0.3681                 // /headamp/01: +14.5
         state.channels[0].gateThreshold = 0.7688       // -18.5

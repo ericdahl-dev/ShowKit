@@ -144,7 +144,9 @@ actor OSCUDPClient {
 
     private func deliver(_ messages: [OSCMessage]) {
         for message in messages {
-            // An XR18 echoes each set back with no arguments: that's never the reply to a query.
+            // Replies match by exact address. A real XR18 (firmware 1.26) pushes a set back only to a subscribed
+            // sender, as a normal message with its value at the address set; it was never seen to send a message
+            // without arguments. One without arguments is still never the reply to a query.
             guard !message.arguments.isEmpty, let index = pending.firstIndex(where: { $0.address == message.address }) else {
                 unsolicitedContinuation.yield(message)
                 continue

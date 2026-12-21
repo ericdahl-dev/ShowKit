@@ -13,4 +13,7 @@ The wrong-routing scenes (ShowRecorder #1400) were made here first, using only k
 - `xr18-usb-pre-tap.json` (ShowRecorder #1427): every USB send carries its own input at tap 8 (PRE) instead of AIN. It records fine; the routing check shows a note, not a problem.
 
 The simulator answers each of these as read. Since ShowRecorder #1426 it also takes the X Air's routing writes
-(`/routing/usb/NN/src` and `/pos`), echoes each set with no arguments, and reads the send back whole.
+(`/routing/usb/NN/src` and `/pos`) and reads the send back whole. Like a real XR18 (firmware 1.26), it sends nothing
+back for a set to a client that hasn't subscribed; to one that has sent /xremote, it pushes the set back as a normal
+message with its value at the address set (`/routing/usb/NN/pos ,i 8`). ShowRecorder's `tools/mixer-sim` still echoes
+each set with no arguments: change it there too.
