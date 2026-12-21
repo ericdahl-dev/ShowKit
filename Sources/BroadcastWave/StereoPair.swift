@@ -72,6 +72,9 @@ public enum StereoPair {
 
         func append(_ samples: UnsafeBufferPointer<Float>) throws { try pair.append(samples, side: side) }
         func commitHeader() throws { try pair.file.commitHeader() }
+        /// The file's frames: those this lane holds for the other one aren't in it yet.
+        @discardableResult func writeSizes() throws -> UInt64 { try pair.file.writeSizes() }
+        func syncHandle() throws -> StemSyncHandle? { try pair.file.syncHandle() }
         func finalize() throws { try pair.finalize() }
         @discardableResult func setMarkers(_ markers: [StemMarker]) throws -> Int { try pair.file.setMarkers(markers) }
     }

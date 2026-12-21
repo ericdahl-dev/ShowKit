@@ -36,6 +36,7 @@ public enum StemRepair {
         }
         let sourceEnd = sourceStart + Int(sourceFile?.framesOnDisk ?? 0)
         let writer = try StemWriter.reopen(url: target)
+        writer.syncCalls = syncCalls
         let chunk = 48_000
 
         for range in ranges {
@@ -56,6 +57,10 @@ public enum StemRepair {
             next = part.upperBound
         }
         try writer.setMarkers(markers)
+        // Synced after the final sizes and before the fill counts as done: `finalize` doesn't flush (ShowRecorder #602).
+        let sync = try writer.syncHandle()
+        defer { sync?.close() }
         try writer.finalize()
+        try sync?.sync(.plain)
     }
 }

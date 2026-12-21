@@ -88,19 +88,42 @@ public final class StemSyncHandle: @unchecked Sendable {
 
     /// A handle on a `dup()` of `descriptor`, which stays the caller's to close.
     public init(duplicating descriptor: Int32, calls: StemSyncCalls = .system) throws {
-        fd = descriptor  // Red stub: not duplicated yet.
+        let copy = dup(descriptor)
+        guard copy >= 0 else { throw StemSyncError.failed(errno: errno) }
+        fd = copy
         self.calls = calls
     }
 
-    /// Red stub: always a plain fsync, no fallback, no retry.
-    @discardableResult
-    public func sync(_ strength: StemSyncStrength) throws -> StemSyncOutcome {
-        try check(calls.plain(fd))
-        return .synced
+    deinit {
+        if !isClosed { _ = calls.close(fd) }
     }
 
-    /// Red stub: does nothing.
-    public func close() {}
+    /// Pushes the file to the disk. A `.full` sync the Drive refuses with `ENOTSUP` or `EINVAL` falls back to a plain
+    /// `fsync` and says so; any other error is thrown. An interrupted call is made again.
+    @discardableResult
+    public func sync(_ strength: StemSyncStrength) throws -> StemSyncOutcome {
+        guard !isClosed else { throw StemSyncError.closed }
+        switch strength {
+        case .plain:
+            try check(retrying(calls.plain))
+            return .synced
+        case .full:
+            let result = retrying(calls.full)
+            guard result == ENOTSUP || result == EINVAL else {
+                try check(result)
+                return .synced
+            }
+            try check(retrying(calls.plain))
+            return .fellBack(errno: result)
+        }
+    }
+
+    /// Closes the descriptor, once.
+    public func close() {
+        guard !isClosed else { return }
+        isClosed = true
+        _ = calls.close(fd)
+    }
 
     private func retrying(_ call: (Int32) -> Int32) -> Int32 {
         var result: Int32

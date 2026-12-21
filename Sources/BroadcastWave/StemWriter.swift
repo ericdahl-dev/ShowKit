@@ -232,11 +232,9 @@ public final class StemWriter: StemSink {
     /// If the app dies later, the file still plays up to this point. Repair and other one-off writers use it; the Take
     /// writer writes the sizes with `writeSizes()` and leaves the flush to its syncer (ShowRecorder #602).
     public func commitHeader() throws {
-        let end = try handle.offset()
-        try writeSizes(dataBytes: frameCount * UInt64(bytesPerFrame), riffEnd: end)
+        let frames = try writeSizes()
         try flush(handle)
-        committedFrameCount = frameCount
-        try handle.seek(toOffset: end)
+        committedFrameCount = frames
     }
 
     /// Rewrites the chunk sizes (RIFF and data, or `ds64` in an RF64 Stem) to cover every frame appended so far, without
@@ -244,7 +242,11 @@ public final class StemWriter: StemSink {
     /// has finished after this call (`syncHandle()`). `committedFrameCount` doesn't move. Writing carries on at the end.
     @discardableResult
     public func writeSizes() throws -> UInt64 {
-        0  // Red stub: writes nothing yet.
+        let end = try handle.offset()
+        let frames = frameCount
+        try writeSizes(dataBytes: frames * UInt64(bytesPerFrame), riffEnd: end)
+        try handle.seek(toOffset: end)
+        return frames
     }
 
     /// How a sync handle reaches the disk: the real system calls, or a test's (ShowRecorder #602). Read when a handle is
@@ -270,10 +272,6 @@ public final class StemWriter: StemSink {
             try handle.write(contentsOf: [0])
         }
         try writeSizes(dataBytes: dataBytes, riffEnd: try handle.offset())
-        do { try flush(handle) } catch {
-            try? handle.close()
-            throw error
-        }
         try handle.close()
     }
 
