@@ -66,9 +66,10 @@ public struct NetworkInterface: Equatable, Hashable, Sendable {
     public var isLinkLocal: Bool { InterfaceFact.isLinkLocal(address) }
 
     /// What Find Mixers shows for a network with only a self-assigned address (#92), such as "USB Ethernet has no
-    /// usable address. Connect the mixer through a router or switch that hands out addresses."
+    /// address, so Find Mixers can't search it. Connect the Mixer and this device to a router." An "Other network" is
+    /// "This network" here.
     public var noUsableAddressNote: String {
-        "\(label) has no usable address. Connect the mixer through a router or switch that hands out addresses."
+        "\(kind == .other ? "This network" : label) has no address, so Find Mixers can't search it. Connect the Mixer and this device to a router."
     }
 }
 

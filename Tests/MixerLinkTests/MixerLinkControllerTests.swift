@@ -19,7 +19,7 @@ struct MixerLinkControllerTests {
 
         await link.connect(to: "10.0.0.20", usbChannelCount: 18)
 
-        #expect(link.status == .up(state.identity, path: .wifi))
+        #expect(link.status == .up(state.identity, path: .unbound))
         #expect(link.sources.count == 18)
         #expect(link.sources[safe: 1]?.name == "Snare")
         #expect(link.sources[safe: 0]?.name == "USB 01")
@@ -168,7 +168,7 @@ struct MixerLinkControllerTests {
 
         await link.connect(to: "10.0.0.20", usbChannelCount: 18)
 
-        #expect(link.status == .up(state.identity, path: .wifi))
+        #expect(link.status == .up(state.identity, path: .unbound))
         #expect(driver.state.withLock { $0.identifies } == 3)
     }
 
@@ -217,12 +217,12 @@ struct MixerLinkControllerTests {
         let olderConnect = Task { await link.connect(to: "10.0.0.20", usbChannelCount: 18) }
         #expect(await eventually { olderDriver.state.withLock { $0.identifies } == 2 })
         await link.connect(to: "10.0.0.21", usbChannelCount: 18)
-        #expect(link.status == .up(newer.identity, path: .wifi))
+        #expect(link.status == .up(newer.identity, path: .unbound))
         if olderFails { olderDriver.state.withLock { $0.problem = .noReply(host: "10.0.0.20") } }
         olderDriver.releaseIdentify()
         await olderConnect.value
 
-        #expect(link.status == .up(newer.identity, path: .wifi))
+        #expect(link.status == .up(newer.identity, path: .unbound))
         #expect(link.sources.count == 18)
         #expect(link.sources[safe: 0]?.name == "Kick")
     }

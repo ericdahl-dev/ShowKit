@@ -205,16 +205,17 @@ public final class MixerSession {
     /// The Mixer Find Mixers found, by address and network (#92), while `address` is still its address: a Link to it
     /// uses that network. Never remembered between launches (interface numbers change between plug-ins), and an
     /// address typed in Settings is a different one, so it links unbound as before.
-    @ObservationIgnored private var foundOn: (host: String, interfaceName: String)?
+    @ObservationIgnored private var foundOn: (host: String, interface: NetworkInterface)?
 
     /// The network a Link to `address` uses: the one it was found on, if Find Mixers or a Template's search found it.
-    private func interfaceName(for address: String) -> String? {
-        foundOn.flatMap { $0.host == address ? $0.interfaceName : nil }
+    /// With its label, so the status names it (#104).
+    private func interface(for address: String) -> NetworkInterface? {
+        foundOn.flatMap { $0.host == address ? $0.interface : nil }
     }
 
     /// Remembers that `mixer` was found on its network, and makes its address the session's.
     private func use(_ mixer: FoundMixer) {
-        foundOn = mixer.interface.map { (mixer.host, $0.name) }
+        foundOn = mixer.interface.map { (mixer.host, $0) }
         address = mixer.host
     }
 
@@ -298,7 +299,7 @@ public final class MixerSession {
 
     /// Connects to `address`, on the network it was found on if it was (#92), and checks the new Link (#1018).
     private func linkAndCheck(to address: String) async {
-        await link.connect(to: address, interfaceName: interfaceName(for: address), usbChannelCount: usbChannelCount)
+        await link.connect(to: address, on: interface(for: address), usbChannelCount: usbChannelCount)
         await checkUSBMixer()
     }
 
@@ -422,7 +423,7 @@ public final class MixerSession {
         let otherNetwork = mixer.map { $0.interface != nil && $0.interface?.name != link.interfaceName } ?? false
         guard found != address || link.identity == nil || otherNetwork, !found.isEmpty else { return }
         if let mixer { use(mixer) } else { address = found }
-        await link.connect(to: found, interfaceName: interfaceName(for: found), usbChannelCount: usbChannelCount)
+        await link.connect(to: found, on: interface(for: found), usbChannelCount: usbChannelCount)
     }
 
     /// Tries a Link that is down again (during a Take, say). A Link that's up, connecting or idle is left alone.

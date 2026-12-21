@@ -118,7 +118,7 @@ extension DetectingMixerDriver: USBRoutingControl {
 
     private func routingControl() async throws(MixerLinkProblem) -> any USBRoutingControl {
         guard let control = try await foundDriver() as? any USBRoutingControl else {
-            throw .other("This mixer's USB routing can't be read or set from here")
+            throw .other("This Mixer's USB routing can't be read or set from here")
         }
         return control
     }

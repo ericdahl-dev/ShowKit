@@ -46,6 +46,8 @@ final class LinkBinding: Sendable {
     /// Finds an interface the system lists by name.
     let lookup: @Sendable (String) -> NWInterface?
     private let bound = Mutex<String?>(nil)
+    /// Told the new interface (nil: unbound) each time a connection is built held to another one than before (#99 N4).
+    private let changed = Mutex<(@Sendable (String?) -> Void)?>(nil)
 
     init(lookup: @escaping @Sendable (String) -> NWInterface? = { LinkInterfaces.shared.interface(named: $0) }) {
         self.lookup = lookup
@@ -55,7 +57,16 @@ final class LinkBinding: Sendable {
     var interfaceName: String? { bound.withLock { $0 } }
 
     func record(_ interfaceName: String?) {
-        bound.withLock { $0 = interfaceName }
+        let isChange = bound.withLock { bound in
+            defer { bound = interfaceName }
+            return bound != interfaceName
+        }
+        if isChange, let tell = changed.withLock({ $0 }) { tell(interfaceName) }
+    }
+
+    /// Tells `onChange` each later change of the interface; from whichever thread builds the connection.
+    func onChange(_ onChange: @escaping @Sendable (String?) -> Void) {
+        changed.withLock { $0 = onChange }
     }
 }
 

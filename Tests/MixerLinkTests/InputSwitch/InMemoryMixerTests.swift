@@ -100,7 +100,7 @@ struct InMemoryX32Tests {
     @Test("It has no USB trims: a read throws, as the driver's does, and a write changes nothing")
     func noTrims() async {
         let mixer = InMemoryMixer.x32()
-        await #expect(throws: InputSwitchProblem.self) { try await mixer.usbTrims() }
+        await #expect(throws: InputSwitchProblem.other("This Mixer's USB trims can't be set from here")) { try await mixer.usbTrims() }
         await mixer.setUSBTrims(USBReturnTrims(channels: [1: 0]))
         #expect(await mixer.trimQueries == 1)
     }

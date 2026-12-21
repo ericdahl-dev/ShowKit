@@ -73,7 +73,7 @@ struct MixerQueries: Sendable {
     /// `/xinfo`: the Mixer's IP, network name, model and firmware, on the X-Air and the X32 alike.
     func identify() async throws(MixerLinkProblem) -> MixerIdentity {
         let reply = try await client.request(OSCMessage("/xinfo"), timeout: timeout)
-        guard let identity = MixerProbe.xinfoIdentity(reply) else { throw .other("The Mixer's /xinfo reply was incomplete") }
+        guard let identity = MixerProbe.xinfoIdentity(reply) else { throw .other("The Mixer's reply was incomplete. Try connecting again.") }
         return identity
     }
 }

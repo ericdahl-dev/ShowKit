@@ -187,7 +187,7 @@ public final class DetectingMixerDriver: MixerDriver {
 extension DetectingMixerDriver: USBReturnControl, USBTrimControl {
     public func usbReturns() async throws(MixerLinkProblem) -> USBReturnRouting {
         guard let control = try await foundDriver() as? any USBReturnControl else {
-            throw .other("This mixer's inputs can't be switched to USB from here")
+            throw .other("This Mixer's inputs can't be switched to USB from here")
         }
         return try await control.usbReturns()
     }
@@ -199,7 +199,7 @@ extension DetectingMixerDriver: USBReturnControl, USBTrimControl {
 
     public func usbTrims() async throws(MixerLinkProblem) -> USBReturnTrims {
         guard let control = try await foundDriver() as? any USBTrimControl else {
-            throw .other("This mixer's USB trims can't be set from here")
+            throw .other("This Mixer's USB trims can't be set from here")
         }
         return try await control.usbTrims()
     }

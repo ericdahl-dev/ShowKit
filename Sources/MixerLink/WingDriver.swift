@@ -50,7 +50,7 @@ public final class WingDriver: MixerDriver {
     /// The knock's reply: "WING,<ip>,<name>,<model>,<serial>,<firmware>". The IP in it is ignored (wingemul sends 0.0.0.0).
     public func identify() async throws(MixerLinkProblem) -> MixerIdentity {
         let reply = try await TextRequest.ask(MixerProbe.wing.request, at: endpoint, timeout: timeout)
-        guard let identity = MixerProbe.wing.identity(reply) else { throw .other("The WING's reply to WING? was incomplete") }
+        guard let identity = MixerProbe.wing.identity(reply) else { throw .other("The WING's reply was incomplete. Try connecting again.") }
         return identity
     }
 
