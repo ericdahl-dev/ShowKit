@@ -2,6 +2,7 @@
 import Foundation
 @testable import MixerLink
 import Network
+import Observation
 import OSC
 import Synchronization
 import Testing
@@ -96,6 +97,59 @@ struct LinkInterfaceTests {
 
         #expect(link.interfaceName == "en2")
         #expect(seen.all.map(\.interfaceName) == ["en2"])
+    }
+
+    nonisolated static let usbEthernet = NetworkInterface(name: "en2", kind: .wiredEthernet, address: "10.0.0.2",
+                                                          netmask: "255.255.255.0", label: "USB Ethernet")
+
+    @Test("A Link on a network names it, as Find Mixers labels it: USB Ethernet, not Wi-Fi (#104)")
+    @MainActor
+    func linkNamesItsNetwork() async {
+        let link = MixerLinkController(makeDriver: { _, _ in FakeMixerDriver() }, listsInterface: { $0 == "en2" })
+
+        await link.connect(to: "10.0.0.20", on: Self.usbEthernet, usbChannelCount: 0)
+
+        #expect(link.interfaceName == "en2")
+        #expect(link.status == .up(MixerIdentity(networkName: "FOH", model: "XR18", firmware: "1.22"),
+                                   path: MixerLinkPath(interface: Self.usbEthernet)))
+        #expect(link.status.settingsText { _ in "" } == "Connected to an X Air · FOH (XR18) · USB Ethernet")
+    }
+
+    @Test("A Link to a typed address is held to no network and names none (#104)")
+    @MainActor
+    func typedAddressNamesNoNetwork() async {
+        let link = MixerLinkController(makeDriver: { _, _ in FakeMixerDriver() }, listsInterface: { _ in true })
+
+        await link.connect(to: "10.0.0.20", usbChannelCount: 0)
+
+        #expect(link.interfaceName == nil)
+        #expect(link.status.settingsText { _ in "" } == "Connected to an X Air · FOH (XR18)")
+    }
+
+    @Test("When a rebuild drops the network or takes it back, the network and the status change, and views are told (#99 N4)")
+    @MainActor
+    func bindingChangeIsObserved() async throws {
+        let seen = Seen()
+        let link = MixerLinkController(makeDriver: { endpoint, _ in
+            seen.add(endpoint)
+            return FakeMixerDriver()
+        }, listsInterface: { $0 == "en2" })
+        await link.connect(to: "10.0.0.20", on: Self.usbEthernet, usbChannelCount: 0)
+        let binding = try #require(seen.all.last?.binding)
+
+        // Unplugged, and the connection rebuilt unbound.
+        let dropped = Flag()
+        withObservationTracking { _ = link.interfaceName } onChange: { dropped.set() }
+        binding.record(nil)
+        #expect(await eventually { dropped.isSet && link.interfaceName == nil })
+        #expect(link.status.settingsText { _ in "" } == "Connected to an X Air · FOH (XR18)")
+
+        // Plugged back in, and the next rebuild held to it again.
+        let restored = Flag()
+        withObservationTracking { _ = link.status } onChange: { restored.set() }
+        binding.record("en2")
+        #expect(await eventually { restored.isSet && link.interfaceName == "en2" })
+        #expect(link.status.settingsText { _ in "" } == "Connected to an X Air · FOH (XR18) · USB Ethernet")
     }
 
     @Test("A Link told a network the system doesn't list connects unbound, and reports no network")
@@ -213,6 +267,12 @@ struct LinkInterfaceTests {
         init(_ interface: NWInterface?) { current = Mutex(interface) }
         func set(_ interface: NWInterface?) { current.withLock { $0 = interface } }
         func find(_ name: String) -> NWInterface? { current.withLock { $0?.name == name ? $0 : nil } }
+    }
+
+    final class Flag: Sendable {
+        private let value = Mutex(false)
+        func set() { value.withLock { $0 = true } }
+        var isSet: Bool { value.withLock { $0 } }
     }
 
     final class Seen: Sendable {

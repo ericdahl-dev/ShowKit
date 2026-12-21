@@ -89,18 +89,29 @@ struct ScanPlanTests {
         #expect(plan.linkLocalOnly.isEmpty)
     }
 
-    @Test("The note for a link-local network says a router or switch with DHCP is needed, in the network's own name")
+    @Test("The note for a link-local network says Find Mixers can't search it and a router is needed, in the network's own name")
     func noUsableAddressNote() {
         let iOS = ScanPlan.make(from: [fact("en2", "169.254.7.9", "255.255.0.0", .wiredEthernet),
                                        fact("en0", "169.254.30.1", "255.255.0.0", .wifi)], isIOS: true)
         #expect(iOS.linkLocalOnly.map(\.noUsableAddressNote) == [
-            "USB Ethernet has no usable address. Connect the mixer through a router or switch that hands out addresses.",
-            "Wi-Fi has no usable address. Connect the mixer through a router or switch that hands out addresses.",
+            "USB Ethernet has no address, so Find Mixers can't search it. Connect the Mixer and this device to a router.",
+            "Wi-Fi has no address, so Find Mixers can't search it. Connect the Mixer and this device to a router.",
         ])
         let mac = ScanPlan.make(from: [fact("en7", "169.254.7.9", "255.255.0.0", .wiredEthernet)], isIOS: false)
         #expect(mac.linkLocalOnly.map(\.noUsableAddressNote) == [
-            "Ethernet has no usable address. Connect the mixer through a router or switch that hands out addresses.",
+            "Ethernet has no address, so Find Mixers can't search it. Connect the Mixer and this device to a router.",
         ])
+    }
+
+    @Test("An \"Other network\" is \"This network\" in the note, on the iPhone and the Mac alike")
+    func noUsableAddressNoteOnOtherNetwork() {
+        for isIOS in [true, false] {
+            let plan = ScanPlan.make(from: [fact("en5", "169.254.7.9", "255.255.0.0", nil)], isIOS: isIOS)
+            #expect(plan.linkLocalOnly.map(\.label) == ["Other network"], "Find Mixers still lists it by its label")
+            #expect(plan.linkLocalOnly.map(\.noUsableAddressNote) == [
+                "This network has no address, so Find Mixers can't search it. Connect the Mixer and this device to a router.",
+            ])
+        }
     }
 
     @Test("At most four networks, wired first; at most 2,048 addresses, the rest reported as over the budget")

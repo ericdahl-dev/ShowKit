@@ -12,6 +12,11 @@ public enum MixerLinkPath: Equatable, Sendable {
         case .wifi: "Wi-Fi"
         }
     }
+
+    // Stubs for the failing tests (#104); replaced by the fix.
+    public static let unbound: MixerLinkPath = .wifi
+    public init(interface: NetworkInterface?) { self = .wifi }
+    public var networkLabel: String? { name }
 }
 
 public enum MixerLinkStatus: Equatable, Sendable {
@@ -89,6 +94,11 @@ public final class MixerLinkController {
     ///
     /// `usbChannelCount` is what the Ready device sends. With nothing Ready (0), as many Sources
     /// are read as the identified Mixer sends over USB, if its driver knows.
+    public func connect(to address: String, on interface: NetworkInterface?, usbChannelCount: Int) async {
+        // Stub for the failing tests (#104); replaced by the fix.
+        await connect(to: address, interfaceName: interface?.name, usbChannelCount: usbChannelCount)
+    }
+
     public func connect(to address: String, interfaceName: String? = nil, usbChannelCount: Int) async {
         liveTasks.forEach { $0.cancel() }
         liveTasks = []

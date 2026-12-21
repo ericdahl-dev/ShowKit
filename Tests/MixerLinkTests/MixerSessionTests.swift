@@ -285,7 +285,7 @@ struct MixerSessionTests {
 
         await link.connect(to: "10.0.0.20", usbChannelCount: 18)
         let identity = driver.state.withLock { $0.identity }
-        #expect(session.state == .linked(identity, path: .wifi))
+        #expect(session.state == .linked(identity, path: .unbound))
 
         await session.ready(interfaceName: "X-USB", usbChannelCount: 32)
         #expect(session.state == .otherMixer(identity))
@@ -337,7 +337,7 @@ struct MixerSessionTests {
 
         await session.ready(interfaceName: "XR18", usbChannelCount: 18)
 
-        #expect(link.status == .up(driver.state.withLock { $0.identity }, path: .wifi))
+        #expect(link.status == .up(driver.state.withLock { $0.identity }, path: .unbound))
         #expect(session.sources.count == 18)
     }
 
@@ -350,7 +350,7 @@ struct MixerSessionTests {
 
         #expect(session.family == .xAir)
         #expect(session.isOffered)
-        #expect(link.status == .up(driver.state.withLock { $0.identity }, path: .wifi))
+        #expect(link.status == .up(driver.state.withLock { $0.identity }, path: .unbound))
         #expect(session.sources.count == 18)
 
         await session.ready(family: nil, usbChannelCount: 0)
@@ -635,6 +635,28 @@ struct MixerSessionTests {
         #expect(session.usbMixerCheck == .several([Self.foh(on: Self.usbEthernet), Self.foh(on: Self.wifi)]),
                 "the linked one counts on its own network, and the Wi-Fi row at its address is another")
         #expect(session.gainControl == nil)
+    }
+
+    @Test("A Mixer picked on USB Ethernet links there, and the status names USB Ethernet, not Wi-Fi (#104)")
+    func linkedOnUSBEthernetSaysSo() async {
+        let (session, link) = session(finding: [Self.foh(on: Self.usbEthernet)])
+        await session.ready(interfaceName: "XR18", usbChannelCount: 18)
+
+        await session.choose(Self.foh(on: Self.usbEthernet), among: [Self.foh(on: Self.usbEthernet)])
+
+        #expect(session.state == .linked(Self.fohIdentity, path: MixerLinkPath(interface: Self.usbEthernet)))
+        #expect(link.status.settingsText { _ in "" } == "Connected to an X Air · FOH (XR18) · USB Ethernet")
+    }
+
+    @Test("A Mixer picked on a network the Link can't be held to names no network (#104)")
+    func linkedUnboundNamesNoNetwork() async {
+        let (session, link) = session(finding: [Self.foh(on: Self.usbEthernet)], listsInterface: false)
+        await session.ready(interfaceName: "XR18", usbChannelCount: 18)
+
+        await session.choose(Self.foh(on: Self.usbEthernet), among: [Self.foh(on: Self.usbEthernet)])
+
+        #expect(link.interfaceName == nil)
+        #expect(link.status.settingsText { _ in "" } == "Connected to an X Air · FOH (XR18)")
     }
 
     @Test("A Link made on USB Ethernet, with only that network's row answering, is the only one (#92)")
