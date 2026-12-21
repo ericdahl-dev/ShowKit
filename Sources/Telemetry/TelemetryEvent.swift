@@ -10,7 +10,7 @@ public enum TelemetryEvent: Equatable, Sendable {
     /// `mixerFamily` is the Mixer family of the Ready USB audio device ("xAir", "x32", "wing"), read from the device's
     /// name (`MixerFamily(audioInterfaceName:)`, through `MixerSession.ready(family:)`), whether or not the Mixer Link
     /// is connected; nil when the Ready input isn't a Mixer family. Not a sign of a Link: that is mixer_link_connected.
-    case takeStarted(channelCount: Int, destinations: TelemetryDestinations, mixerFamily: String?)
+    case takeStarted(channelCount: Int, destinations: TelemetryDestinations, mixerFamily: String?, audioDevice: TelemetryAudioDevice? = nil)
     case takeStopped(seconds: Int, channelCount: Int, dropouts: Int, cause: TakeStopCause)
     case showCreated
     case showDeleted
@@ -42,7 +42,7 @@ public enum TelemetryEvent: Equatable, Sendable {
 
     public var properties: [String: TelemetryValue] {
         switch self {
-        case let .takeStarted(channelCount, destinations, mixerFamily):
+        case let .takeStarted(channelCount, destinations, mixerFamily, _):
             var properties: [String: TelemetryValue] = [
                 "channel_count": .int(channelCount), "destinations": .string(destinations.rawValue),
             ]

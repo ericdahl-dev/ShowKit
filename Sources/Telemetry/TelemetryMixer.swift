@@ -106,3 +106,10 @@ public enum MixerLinkFailureReason: String, CaseIterable, Sendable {
     /// Anything else.
     case other
 }
+
+/// The Ready USB audio device as take_started sends it (#97). Stub.
+public enum TelemetryAudioDevice: String, CaseIterable, Sendable {
+    case xr18, mr18, xUSB = "x_usb", xLive = "x_live", dn32USB = "dn32_usb", dn32Live = "dn32_live", x32, m32, wing
+    case pioneerDJM = "pioneer_djm", focusrite, behringerUMC = "behringer_umc", audient, motu, builtIn = "built_in", demo
+    case other
+}
