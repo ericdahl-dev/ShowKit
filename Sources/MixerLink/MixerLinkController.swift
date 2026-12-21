@@ -58,7 +58,9 @@ public final class MixerLinkController {
     /// Told once each time `connect` brings the Link up: a new connection, never a renewal bringing a dropped Link
     /// back (ADR 0007, #1026).
     @ObservationIgnored public var onConnected: (MixerIdentity) -> Void = { _ in }
-    /// Stub.
+    /// Told when `connect` gives up on its first try at `address`, after its own busy-port retries: never by the
+    /// keep-trying loop that follows, by a renewal or by re-reading Sources, so a Link that was up and drops isn't a
+    /// failed connect (#97). The address is for the session's once-per-chain check only; it is never sent.
     @ObservationIgnored public var onConnectFailed: (_ address: String, MixerLinkProblem) -> Void = { _, _ in }
     @ObservationIgnored private let retryDelay: Duration
     @ObservationIgnored private let makeDriver: @Sendable (MixerEndpoint, Duration) -> any MixerDriver
@@ -98,6 +100,7 @@ public final class MixerLinkController {
         guard var endpoint = MixerEndpoint(parsing: address) else {
             sources = []
             status = .down(.invalidAddress(address))
+            onConnectFailed(address, .invalidAddress(address))
             return
         }
         status = .connecting(host: endpoint.host)
@@ -158,6 +161,7 @@ public final class MixerLinkController {
         } catch {
             guard connect == connects else { return }
             fail(error)
+            onConnectFailed(address, error)
             keepTrying(driver, usbChannelCount: usbChannelCount, connect: connect)
         }
     }

@@ -99,6 +99,34 @@ public final class MixerSession {
             self?.sendEvent(.mixerLinkConnected(
                 mixerFamily: String(describing: MixerFamily.reading(model: identity.model)),
                 mixerModel: TelemetryMixerModel(reported: identity.model), firmware: TelemetryFirmware(reported: identity.firmware)))
+            self?.linkCameUp(model: identity.model)
+        }
+        link.onConnectFailed = { [weak self] address, problem in
+            // By host, as `link.host` gives it, so "10.0.0.20" and "10.0.0.20:10024" are one chain.
+            self?.connectFailed(at: MixerEndpoint(parsing: address)?.host ?? address, .init(problem))
+        }
+    }
+
+    /// The address whose failed connect chain mixer_link_failed was already sent for (#97); nil once a Link comes up.
+    /// A chain is every connect to one address, from the first until the Link comes up on that Ready family or a
+    /// connect goes to another address: the controller's busy-port retries and keep-trying loop, `retry()` and Connect
+    /// pressed again all belong to it, so only its first failure is sent. Never sent; kept only until the app quits.
+    @ObservationIgnored private var failureSentFor: String?
+
+    /// Sends mixer_link_failed for `address` once per chain.
+    private func connectFailed(at address: String, _ reason: MixerLinkFailureReason) {
+        guard failureSentFor != address else { return }
+        failureSentFor = address
+        sendEvent(.mixerLinkFailed(reason: reason))
+    }
+
+    /// A Link came up. On the Ready family, or with no Mixer family Ready, the chain succeeded and ends; on another
+    /// family than the Ready one (#647) it failed as wrong_family, once per chain.
+    private func linkCameUp(model: String) {
+        if let family, MixerFamily.reading(model: model) != family, let host = link.host {
+            connectFailed(at: host, .wrongFamily)
+        } else {
+            failureSentFor = nil
         }
     }
 
