@@ -136,6 +136,76 @@ struct MixerLinkFailedSessionTests {
         #expect(sent.contains { if case .mixerLinkConnected = $0 { true } else { false } }, "the Link itself did come up")
     }
 
+    // MARK: Templates (#33): the saved address, then the Mixer by name
+
+    /// A session whose Mixer at the saved address 10.0.0.20 answers as `saved`, and whose other hosts answer as
+    /// `elsewhere`; Find Mixers finds `found`.
+    func templateSession(saved: FakeMixerDriver, elsewhere: FakeMixerDriver, found: [FoundMixer],
+                         sent: @escaping (TelemetryEvent) -> Void) -> MixerSession {
+        let link = MixerLinkController(renewEvery: .seconds(60), retryDelay: .milliseconds(1),
+                                       makeDriver: { endpoint, _ in endpoint.host == "10.0.0.20" ? saved : elsewhere })
+        let store = UserDefaults(suiteName: "MixerLinkFailedSessionTests-\(UUID().uuidString)")!
+        let session = MixerSession(link: link, store: store,
+                                   network: { ScanRange(address: "10.0.0.2", netmask: "255.255.255.0") },
+                                   scan: { _ in found })
+        session.sendEvent = sent
+        return session
+    }
+
+    nonisolated static let fohAt30 = [
+        FoundMixer(host: "10.0.0.30", identity: MixerIdentity(networkName: "FOH", model: "XR18", firmware: "1.22")),
+    ]
+
+    static func answering(_ problem: MixerLinkProblem?) -> FakeMixerDriver {
+        var state = FakeMixerDriver.State()
+        state.problem = problem
+        return FakeMixerDriver(state)
+    }
+
+    @Test("A Template whose saved address times out but whose Mixer is found by name and links sends no failure")
+    func templateFoundByName() async {
+        var sent: [TelemetryEvent] = []
+        let session = templateSession(saved: Self.answering(.noReply(host: "10.0.0.20")), elsewhere: Self.answering(nil),
+                                      found: Self.fohAt30) { sent.append($0) }
+        await session.ready(interfaceName: "XR18", usbChannelCount: 18)
+        await session.follow(mixerAt: "10.0.0.20", named: "FOH")
+        #expect(session.identity != nil)
+        #expect(Self.failures(sent).isEmpty)
+    }
+
+    @Test("A Template whose saved address times out and whose Mixer the name search can't find sends one failure")
+    func templateNotFound() async {
+        var sent: [TelemetryEvent] = []
+        let session = templateSession(saved: Self.answering(.noReply(host: "10.0.0.20")), elsewhere: Self.answering(nil),
+                                      found: []) { sent.append($0) }
+        await session.ready(interfaceName: "XR18", usbChannelCount: 18)
+        await session.follow(mixerAt: "10.0.0.20", named: "FOH")
+        #expect(Self.failures(sent) == [Self.failed(.timeout)])
+    }
+
+    @Test("A Template whose saved address times out and whose Mixer found by name also fails sends one failure, the last")
+    func templateBothFail() async {
+        var sent: [TelemetryEvent] = []
+        let session = templateSession(saved: Self.answering(.noReply(host: "10.0.0.20")),
+                                      elsewhere: Self.answering(.networkUnreachable), found: Self.fohAt30) { sent.append($0) }
+        await session.ready(interfaceName: "XR18", usbChannelCount: 18)
+        await session.follow(mixerAt: "10.0.0.20", named: "FOH")
+        #expect(Self.failures(sent) == [Self.failed(.networkUnavailable)])
+    }
+
+    @Test("A new Ready USB device starts a new chain: a failure at the same host counts again")
+    func newChainOnNewDevice() async {
+        var state = FakeMixerDriver.State()
+        state.problem = .noReply(host: "10.0.0.20")
+        var sent: [TelemetryEvent] = []
+        let session = session(FakeMixerDriver(state)) { sent.append($0) }
+        await session.ready(interfaceName: "XR18", usbChannelCount: 18)
+        await session.connect()
+        await session.ready(interfaceName: "X-USB", usbChannelCount: 32)
+        await session.connect()
+        #expect(sent == [Self.failed(.timeout), Self.failed(.timeout)])
+    }
+
     @Test("Each problem a connect can end on is sent as its reason; the problem's host, code or message never is",
           arguments: [
               (MixerLinkProblem.noReply(host: "10.0.0.20"), MixerLinkFailureReason.timeout),
