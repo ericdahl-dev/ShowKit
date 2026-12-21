@@ -476,17 +476,17 @@ extension MixerColor {
 extension MeterGrid {
     /// The name under a lane: the Source's `displayName` (ShowRecorder #1386), or a dash when the Mixer has no name for it.
     static func shownName(of source: Source) -> String {
-        source.hasMixerName ? source.name : "–"
+        source.hasMixerName ? source.displayName : "–"
     }
 
     /// What VoiceOver says for a level meter: "Level, USB Channel 1, Kick" (#249).
     static func levelLabel(index: Int, source: Source?) -> String {
-        source.map { "Level, USB Channel \(index + 1), \($0.name)" } ?? "Level, USB Channel \(index + 1)"
+        source.map { "Level, USB Channel \(index + 1), \($0.displayName)" } ?? "Level, USB Channel \(index + 1)"
     }
 
     /// What VoiceOver says for a lane's label: "USB Channel 1, Kick".
     static func laneLabel(number: Int, source: Source?) -> String {
-        source.map { "USB Channel \(number), \($0.name)" } ?? "USB Channel \(number)"
+        source.map { "USB Channel \(number), \($0.displayName)" } ?? "USB Channel \(number)"
     }
 }
 #endif
