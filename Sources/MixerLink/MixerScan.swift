@@ -86,11 +86,7 @@ public enum MixerScanner {
     public static var defaultPorts: [UInt16] { MixerFamily.probes.map(\.port) }
 
     public static func scan(hosts: [String], probes: [MixerProbe] = MixerFamily.probes, timeout: Duration = .seconds(1)) async -> [FoundMixer] {
-        await withCheckedContinuation { continuation in
-            DispatchQueue.global(qos: .userInitiated).async {
-                continuation.resume(returning: scanBlocking(hosts: hosts, probes: probes, timeout: timeout))
-            }
-        }
+        await report(hosts: hosts, probes: probes, timeout: timeout).found
     }
 
     /// Asks `/xinfo` on each of `ports`.
@@ -104,20 +100,7 @@ public enum MixerScanner {
     /// query on any of them, so two networks take about as long as one. A network whose interface is gone is skipped,
     /// never asked unbound. Results are listed in the plan's order (wired first), then by address.
     public static func scan(_ plan: ScanPlan, probes: [MixerProbe] = MixerFamily.probes, timeout: Duration = .seconds(1)) async -> [FoundMixer] {
-        let listening = ListenDeadline(senders: plan.networks.count, timeout: timeout)
-        return await withTaskGroup(of: (index: Int, found: [FoundMixer]).self) { group in
-            for (index, network) in plan.networks.enumerated() {
-                group.addTask {
-                    let found = await onScanQueue {
-                        scanBlocking(hosts: network.range.hosts, probes: probes, boundTo: network.interface.name, listening: listening)
-                    }
-                    return (index, found.map { FoundMixer(host: $0.host, identity: $0.identity, interface: network.interface) })
-                }
-            }
-            var results: [(index: Int, found: [FoundMixer])] = []
-            for await result in group { results.append(result) }
-            return results.sorted { $0.index < $1.index }.flatMap(\.found)
-        }
+        await report(plan, probes: probes, timeout: timeout).found
     }
 
     /// Asks `/xinfo` on each of `ports`, on every network in `plan`.
@@ -125,9 +108,12 @@ public enum MixerScanner {
         await scan(plan, probes: ports.map(MixerProbe.xinfo), timeout: timeout)
     }
 
-    /// `scan(hosts:probes:timeout:)`, with what the search did.
+    /// `scan(hosts:probes:timeout:)`, with what the search did (#1471): one outcome, held to no interface.
     public static func report(hosts: [String], probes: [MixerProbe] = MixerFamily.probes, timeout: Duration = .seconds(1)) async -> ScanReport {
-        ScanReport(found: await scan(hosts: hosts, probes: probes, timeout: timeout), networks: [])
+        let searched = await onScanQueue {
+            scanBlocking(hosts: hosts, probes: probes, boundTo: nil, listening: ListenDeadline(senders: 1, timeout: timeout))
+        }
+        return ScanReport(found: searched.found, networks: [searched.outcome])
     }
 
     /// `scan(hosts:ports:timeout:)`, with what the search did.
@@ -135,9 +121,25 @@ public enum MixerScanner {
         await report(hosts: hosts, probes: ports.map(MixerProbe.xinfo), timeout: timeout)
     }
 
-    /// `scan(_:probes:timeout:)`, with what each network's search did.
+    /// `scan(_:probes:timeout:)`, with what each network's search did (#1471), in the plan's order.
     public static func report(_ plan: ScanPlan, probes: [MixerProbe] = MixerFamily.probes, timeout: Duration = .seconds(1)) async -> ScanReport {
-        ScanReport(found: await scan(plan, probes: probes, timeout: timeout), networks: [])
+        if plan.networks.isEmpty { ScanLog.notice("scan: nothing to search, the plan has no networks") }
+        let listening = ListenDeadline(senders: plan.networks.count, timeout: timeout)
+        return await withTaskGroup(of: (index: Int, found: [FoundMixer], outcome: NetworkScanOutcome).self) { group in
+            for (index, network) in plan.networks.enumerated() {
+                group.addTask {
+                    let searched = await onScanQueue {
+                        scanBlocking(hosts: network.range.hosts, probes: probes, boundTo: network.interface.name, listening: listening)
+                    }
+                    let found = searched.found.map { FoundMixer(host: $0.host, identity: $0.identity, interface: network.interface) }
+                    return (index, found, searched.outcome)
+                }
+            }
+            var results: [(index: Int, found: [FoundMixer], outcome: NetworkScanOutcome)] = []
+            for await result in group { results.append(result) }
+            results.sort { $0.index < $1.index }
+            return ScanReport(found: results.flatMap(\.found), networks: results.map(\.outcome))
+        }
     }
 
     /// `scan(_:ports:timeout:)`, with what each network's search did.
@@ -151,48 +153,88 @@ public enum MixerScanner {
         }
     }
 
-    private static func scanBlocking(hosts: [String], probes: [MixerProbe], timeout: Duration) -> [FoundMixer] {
-        scanBlocking(hosts: hosts, probes: probes, boundTo: nil, listening: ListenDeadline(senders: 1, timeout: timeout))
-    }
-
     /// Asks `hosts` from one socket, bound to the interface named `interfaceName` when there is one, and lists who
-    /// answered, by address. Tells `listening` when its last query is sent, and listens until it says to stop.
+    /// answered, by address, with what the search did. Tells `listening` when its last query is sent, and listens
+    /// until it says to stop.
     private static func scanBlocking(hosts: [String], probes: [MixerProbe], boundTo interfaceName: String?,
-                                     listening: ListenDeadline) -> [FoundMixer] {
+                                     listening: ListenDeadline) -> (found: [FoundMixer], outcome: NetworkScanOutcome) {
+        let label = interfaceName ?? "unbound"
+        var outcome = NetworkScanOutcome(interfaceName: interfaceName, end: .listened)
         var sending = true
         defer { if sending { listening.doneSending() } }
         let fd = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)
-        guard fd >= 0 else { return [] }
+        guard fd >= 0 else {
+            let code = errno
+            ScanLog.error("\(label): socket() failed, errno \(describe(code)); nothing sent")
+            outcome.end = .noSocket(errno: code)
+            return ([], outcome)
+        }
         defer { close(fd) }
         if let interfaceName {
             // Gone (unplugged since the plan was made), or the system refused: skip it rather than ask unbound.
             var index = Int32(bitPattern: if_nametoindex(interfaceName))
-            guard index != 0,
-                  setsockopt(fd, IPPROTO_IP, IP_BOUND_IF, &index, socklen_t(MemoryLayout<Int32>.size)) == 0 else { return [] }
+            guard index != 0 else {
+                let code = errno
+                ScanLog.error("\(interfaceName): if_nametoindex failed, errno \(describe(code)): the interface is gone; nothing sent")
+                outcome.end = .interfaceGone(interfaceName)
+                return ([], outcome)
+            }
+            guard setsockopt(fd, IPPROTO_IP, IP_BOUND_IF, &index, socklen_t(MemoryLayout<Int32>.size)) == 0 else {
+                let code = errno
+                ScanLog.error("\(interfaceName): setsockopt IP_BOUND_IF to index \(index) failed, errno \(describe(code)); nothing sent")
+                outcome.end = .notBound(interfaceName, errno: code)
+                return ([], outcome)
+            }
+            ScanLog.notice("\(interfaceName): socket held to interface index \(index) (IP_BOUND_IF)")
         }
-        _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK)
+        if fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK) < 0 {
+            let code = errno
+            ScanLog.error("\(label): fcntl O_NONBLOCK failed, errno \(describe(code))")
+        }
+        ScanLog.notice("\(label): asking \(hosts.count) addresses (\(hosts.first ?? "none") to \(hosts.last ?? "none")) "
+            + "on ports \(probes.map(\.port)), \(hosts.count * probes.count) queries")
 
         var found: [String: MixerIdentity] = [:]
         // Paced, about 2 ms an address: each query to a new address also makes the system look the address up (ARP),
         // and a burst of a thousand lookups is dropped on Wi-Fi, so a cold scan finds nothing (seen on the XR18).
         for host in hosts {
-            for probe in probes { send(probe.request, to: host, port: probe.port, on: fd) }
+            for probe in probes {
+                let failure = send(probe.request, to: host, port: probe.port, on: fd)
+                if failure == 0 {
+                    outcome.sent += 1
+                } else {
+                    if outcome.sendFailures[failure] == nil {
+                        ScanLog.error("\(label): first send failure with errno \(describe(failure)), to \(host):\(probe.port)")
+                    }
+                    outcome.sendFailures[failure, default: 0] += 1
+                }
+            }
+            if outcome.localPort == nil, outcome.sent > 0 {
+                outcome.localPort = localPort(of: fd)
+                ScanLog.notice("\(label): sending from local UDP port \(outcome.localPort.map { "\($0)" } ?? "unknown")")
+            }
             let paced = ContinuousClock.now + .milliseconds(2)
-            collect(on: fd, probes: probes, into: &found) { ContinuousClock.now < paced }
+            collect(on: fd, probes: probes, into: &found, outcome: &outcome, label: label) { ContinuousClock.now < paced }
         }
         sending = false
         listening.doneSending()
-        collect(on: fd, probes: probes, into: &found) { !listening.isOver }
-        return found
+        ScanLog.notice("\(label): sent \(outcome.sent) of \(hosts.count * probes.count) queries; listening")
+        collect(on: fd, probes: probes, into: &found, outcome: &outcome, label: label) { !listening.isOver }
+        ScanLog.notice("\(label): done, listened to the end. Sent \(outcome.sent), send failures by errno \(describe(outcome.sendFailures)), "
+            + "read failures by errno \(describe(outcome.readFailures)), \(outcome.datagrams) datagram(s) read, "
+            + "\(outcome.identified) read as a Mixer, \(found.count) Mixer(s) found, local port \(outcome.localPort.map { "\($0)" } ?? "none")")
+        let mixers = found
             .map { FoundMixer(host: $0.key, identity: $0.value) }
             .sorted { (ScanRange.parse($0.host) ?? 0) < (ScanRange.parse($1.host) ?? 0) }
+        return (mixers, outcome)
     }
 
-    private static func send(_ query: [UInt8], to host: String, port: UInt16, on fd: Int32) {
+    /// Sends `query` to `host`; 0 when the system took it, else the errno.
+    private static func send(_ query: [UInt8], to host: String, port: UInt16, on fd: Int32) -> Int32 {
         var address = sockaddr_in()
         address.sin_family = sa_family_t(AF_INET)
         address.sin_port = port.bigEndian
-        guard inet_pton(AF_INET, host, &address.sin_addr) == 1 else { return }
+        guard inet_pton(AF_INET, host, &address.sin_addr) == 1 else { return EINVAL }
         // A full send buffer (EAGAIN) waits until it can send, or the query would be lost. Any other failure (no
         // route, the host is down) just means that address won't answer.
         while true {
@@ -203,15 +245,18 @@ public enum MixerScanner {
                     }
                 }
             }
-            guard sent < 0, errno == EAGAIN else { return }
+            if sent >= 0 { return 0 }
+            let code = errno
+            guard code == EAGAIN else { return code }
             var writable = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
-            guard poll(&writable, 1, 50) > 0 else { return }
+            guard poll(&writable, 1, 50) > 0 else { return EAGAIN }
         }
     }
 
-    /// Reads replies while `keepGoing`, keyed by the address they came from. A reply is read by the probe for the port
-    /// it came from, or by any probe that can read it.
-    private static func collect(on fd: Int32, probes: [MixerProbe], into found: inout [String: MixerIdentity], while keepGoing: () -> Bool) {
+    /// Reads replies while `keepGoing`, keyed by the address they came from, and counts them in `outcome`. A reply is
+    /// read by the probe for the port it came from, or by any probe that can read it.
+    private static func collect(on fd: Int32, probes: [MixerProbe], into found: inout [String: MixerIdentity],
+                                outcome: inout NetworkScanOutcome, label: String, while keepGoing: () -> Bool) {
         var buffer = [UInt8](repeating: 0, count: 2048)
         while keepGoing() {
             var from = sockaddr_in()
@@ -220,17 +265,50 @@ public enum MixerScanner {
                 $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { recvfrom(fd, &buffer, buffer.count, 0, $0, &length) }
             }
             guard count > 0 else {
+                if count < 0 {
+                    let code = errno
+                    if code != EAGAIN, code != EWOULDBLOCK {
+                        if outcome.readFailures[code] == nil { ScanLog.error("\(label): first read failure with errno \(describe(code))") }
+                        outcome.readFailures[code, default: 0] += 1
+                    }
+                }
                 usleep(2_000)
                 continue
             }
+            outcome.datagrams += 1
             let reply = Array(buffer[0..<count])
             let port = UInt16(bigEndian: from.sin_port)
-            let readers = probes.filter { $0.port == port } + probes.filter { $0.port != port }
-            guard let identity = readers.lazy.compactMap({ $0.identity(reply) }).first else { continue }
             var text = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
             inet_ntop(AF_INET, &from.sin_addr, &text, socklen_t(INET_ADDRSTRLEN))
-            found[String(cString: text)] = identity
+            let sender = String(cString: text)
+            let readers = probes.filter { $0.port == port } + probes.filter { $0.port != port }
+            guard let identity = readers.lazy.compactMap({ $0.identity(reply) }).first else {
+                ScanLog.notice("\(label): \(count) bytes from \(sender):\(port) that no probe reads as a Mixer")
+                continue
+            }
+            outcome.identified += 1
+            // The model only: a Mixer's name is never logged.
+            ScanLog.notice("\(label): reply from \(sender):\(port), a \(identity.model)")
+            found[sender] = identity
         }
+    }
+
+    /// The socket's own UDP port, once the system has given it one.
+    private static func localPort(of fd: Int32) -> UInt16? {
+        var address = sockaddr_in()
+        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+        let result = withUnsafeMutablePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(fd, $0, &length) }
+        }
+        return result == 0 ? UInt16(bigEndian: address.sin_port) : nil
+    }
+
+    /// "65 (No route to host)".
+    private static func describe(_ code: Int32) -> String { "\(code) (\(String(cString: strerror(code))))" }
+
+    /// "[65 (No route to host): 506]", or "none".
+    private static func describe(_ counts: [Int32: Int]) -> String {
+        counts.isEmpty ? "none" : "[" + counts.sorted { $0.key < $1.key }.map { "\(describe($0.key)): \($0.value)" }.joined(separator: ", ") + "]"
     }
 }
 
@@ -275,6 +353,16 @@ extension ScanRange {
 
     /// `currentNetwork()` without the deprecation, for `MixerSession`'s old initializer.
     @usableFromInline
-    static func firstSystemNetwork() -> ScanRange? { firstNetwork(from: SystemNetworkInterfaces.addressFacts()) }
+    static func firstSystemNetwork() -> ScanRange? {
+        let facts = SystemNetworkInterfaces.addressFacts()
+        let seen = facts.map { "\($0.name) \($0.address)/\($0.netmask) flags 0x\(String($0.flags.rawValue, radix: 16))" }
+        guard let choice = firstNetworkChoice(from: facts) else {
+            ScanLog.notice("one network: none chosen (en0, else the first other en interface, up and not loopback). IPv4 addresses: \(seen)")
+            return nil
+        }
+        ScanLog.notice("one network: \(choice.name) \(choice.address), \(choice.range.hosts.count) addresses "
+            + "(\(choice.range.hosts.first ?? "none") to \(choice.range.hosts.last ?? "none")), searched unbound. IPv4 addresses: \(seen)")
+        return choice.range
+    }
 }
 #endif

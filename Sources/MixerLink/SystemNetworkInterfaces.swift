@@ -16,6 +16,8 @@ public struct SystemNetworkInterfaces: NetworkInterfaceProvider {
 
     public func interfaceFacts() async -> [InterfaceFact] {
         let types = await Self.pathTypes(timeout: pathTimeout)
+        ScanLog.notice(types.isEmpty ? "path types: none (NWPathMonitor gave no path within \(pathTimeout)), so interfaces are judged by name"
+                                     : "path types: \(types.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" })")
         return Self.addressFacts().map { fact in
             var fact = fact
             fact.pathType = types[fact.name]
