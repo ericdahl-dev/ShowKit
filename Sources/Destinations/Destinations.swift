@@ -288,7 +288,7 @@ public struct DriveFolderStore: Sendable {
     /// The two free-space figures of the volume holding `url`.
     static func volumeFigures(at url: URL) -> VolumeFigures {
         let values = try? url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey])
-        return (nil, values?.volumeAvailableCapacity)
+        return (values?.volumeAvailableCapacityForImportantUsage, values?.volumeAvailableCapacity)
     }
 
     /// Free space where `folder` is, or will be once it's made: until then, read at its nearest existing parent.
