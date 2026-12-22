@@ -30,17 +30,18 @@ public final class SessionAudioDevice: AudioIODevice, @unchecked Sendable {
 
     /// Configures and activates the audio session and describes the current input route.
     ///
-    /// Record category in measurement mode, so iOS applies no gain control or voice processing.
+    /// Measurement mode, so iOS applies no gain control or voice processing.
     /// Asks for `sampleRate` (48 kHz unless chosen otherwise, #195; nil asks for nothing) and the most input channels
     /// the route offers. A mixer's input keeps the mixer's rate whatever is asked.
     ///
     /// With `preferredInputUID`, first asks iOS to use that input (a USB interface rather than the
     /// built-in microphone). iOS decides, so the route afterwards may still differ.
     ///
-    /// `plan` is `.recording` for every normal Take: record only, exactly as before. The headphone monitor experiment
-    /// (#233) passes `.monitorExperiment`: play and record, with Bluetooth headphones allowed for output only (A2DP,
-    /// never the headset's HFP mic) and never the phone's speaker; it doesn't ask for the chosen input (see
-    /// `AudioSessionPlan.pinsPreferredInput`).
+    /// `plan` is `.recording` for every normal Take: record only, exactly as before. `.sharedRecording` records the same
+    /// way but lets other apps keep playing (ShowRecorder #1486), which iOS allows only in the play-and-record category.
+    /// The headphone monitor experiment (#233) passes `.monitorExperiment`: play and record, with Bluetooth headphones
+    /// allowed for output only (A2DP, never the headset's HFP mic) and never the phone's speaker; it doesn't ask for the
+    /// chosen input (see `AudioSessionPlan.pinsPreferredInput`).
     public static func current(
         preferredInputUID: String? = nil, sampleRate: Int? = 48_000, plan: AudioSessionPlan = .recording
     ) throws -> SessionAudioDevice {
@@ -67,16 +68,18 @@ public final class SessionAudioDevice: AudioIODevice, @unchecked Sendable {
             sampleRate: audioSession.sampleRate)
     }
 
-    /// `.record` unless the plan plays output.
+    /// `.record` unless the plan plays output or mixes with other apps: `.mixWithOthers` needs `.playAndRecord`.
     static func category(for plan: AudioSessionPlan) -> AVAudioSession.Category {
-        plan.playsOutput ? .playAndRecord : .record
+        plan.playsOutput || plan.mixesWithOthers ? .playAndRecord : .record
     }
 
-    /// None for `.recording`. Bluetooth only as A2DP output; HFP (`.allowBluetoothHFP`) and `.defaultToSpeaker` are
-    /// never set, whatever the plan says, so a headset's mic can't replace the recorded input.
+    /// None for `.recording`; `.mixWithOthers` alone for `.sharedRecording`. Bluetooth only as A2DP output, for a plan
+    /// that plays; HFP (`.allowBluetoothHFP`) and `.defaultToSpeaker` are never set, whatever the plan says, so a
+    /// headset's mic can't replace the recorded input.
     static func options(for plan: AudioSessionPlan) -> AVAudioSession.CategoryOptions {
-        guard plan.playsOutput else { return [] }
-        return plan.allowsBluetoothOutput ? [.allowBluetoothA2DP] : []
+        var options: AVAudioSession.CategoryOptions = plan.mixesWithOthers ? [.mixWithOthers] : []
+        if plan.playsOutput && plan.allowsBluetoothOutput { options.insert(.allowBluetoothA2DP) }
+        return options
     }
 
     /// Starts input. Also reactivates the audio session, which an interruption deactivates, so this
