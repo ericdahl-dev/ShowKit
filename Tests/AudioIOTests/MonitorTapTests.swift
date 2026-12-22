@@ -35,6 +35,14 @@ struct MonitorTapTests {
         #expect(!AudioSessionPlan.recording.allowsBluetoothInput && !AudioSessionPlan.recording.defaultToSpeaker)
         #expect(AudioSessionPlan.monitorExperiment.playsOutput && AudioSessionPlan.monitorExperiment.allowsBluetoothOutput)
         #expect(!AudioSessionPlan.monitorExperiment.allowsBluetoothInput && !AudioSessionPlan.monitorExperiment.defaultToSpeaker)
+        #expect(!AudioSessionPlan.recording.mixesWithOthers && !AudioSessionPlan.monitorExperiment.mixesWithOthers)
+    }
+
+    @Test("The shared recording plan records like a normal Take and lets other apps keep playing (ShowRecorder #1486)")
+    func sharedRecordingPlan() {
+        #expect(AudioSessionPlan.sharedRecording == AudioSessionPlan(
+            playsOutput: false, allowsBluetoothOutput: false, allowsBluetoothInput: false, defaultToSpeaker: false,
+            pinsPreferredInput: true, mixesWithOthers: true))
     }
 }
 
