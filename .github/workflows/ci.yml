@@ -71,14 +71,16 @@ jobs:
             -configuration Release CODE_SIGNING_ALLOWED=NO
 
       # The only tests of `#if os(iOS)` code: SessionAudioDevice's session category and options (ShowRecorder #1486).
-      # Debug, so `@testable import` works. Runs on whichever iPhone Simulator the runner has.
+      # Debug, so `@testable import` works. Runs on whichever iPhone Simulator the runner has. Built for testing with
+      # -only-testing first, because `xcodebuild test` builds every test target, and some are macOS only.
       - name: Test on iOS Simulator (CoreAudioIOTests)
         if: matrix.configuration == 'release'
         run: |
           udid=$(xcrun simctl list devices available | grep -m1 -E '^ +iPhone' | grep -oE '[0-9A-F-]{36}')
           echo "iPhone Simulator: $udid"
-          xcodebuild test -scheme ShowKit-Package -destination "id=$udid" -only-testing:CoreAudioIOTests \
+          xcodebuild build-for-testing -scheme ShowKit-Package -destination "id=$udid" -only-testing:CoreAudioIOTests \
             CODE_SIGNING_ALLOWED=NO
+          xcodebuild test-without-building -scheme ShowKit-Package -destination "id=$udid" -only-testing:CoreAudioIOTests
 
       # Report only: an upload problem never fails CI, and codecov.yml keeps the statuses informational.
       - name: Upload coverage to Codecov
