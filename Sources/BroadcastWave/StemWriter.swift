@@ -259,8 +259,8 @@ public final class StemWriter: StemSink {
     /// closed. Take it on the writer's thread, before finalize. The handle may then sync from another thread, but
     /// `close()` must not race a sync on the same handle.
     public func syncHandle() throws -> StemSyncHandle? {
-        // Red stub: no closed check yet. A closed FileHandle's descriptor can't be read on Apple platforms, so stderr stands in.
-        return try StemSyncHandle(duplicating: isClosed ? 2 : handle.fileDescriptor, calls: syncCalls)
+        guard !isClosed else { return nil }
+        return try StemSyncHandle(duplicating: handle.fileDescriptor, calls: syncCalls)
     }
 
     /// Writes the final chunk sizes and closes the file.
@@ -454,7 +454,7 @@ public protocol StemSink: AnyObject {
 /// synced.
 extension StemSink {
     /// No file: nothing is covered on disk, so 0, and nothing is written.
-    @discardableResult public func writeSizes() throws -> UInt64 { frameCount }  // Red stub.
+    @discardableResult public func writeSizes() throws -> UInt64 { 0 }
     /// No file: nothing to sync.
     public func syncHandle() throws -> StemSyncHandle? { nil }
 }

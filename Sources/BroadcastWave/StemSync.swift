@@ -111,10 +111,7 @@ public final class StemSyncHandle: @unchecked Sendable {
             return .synced
         case .full:
             let full = retrying(calls.full)
-            guard full == ENOTSUP || full == EINVAL else {  // Red stub: the narrow fallback.
-                try check(full)
-                return .synced
-            }
+            guard full != 0 else { return .synced }
             try check(retrying(calls.plain))
             return .fellBack(errno: full)
         }
