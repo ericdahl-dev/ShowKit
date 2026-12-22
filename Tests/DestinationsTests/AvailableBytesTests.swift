@@ -33,7 +33,9 @@ struct AvailableBytesTests {
 
     @Test("A real volume gives both figures")
     func realVolumeGivesBothFigures() {
-        let figures = DriveFolderStore.volumeFigures(at: folder)
+        // The home directory's volume, not the temp directory's: a temp directory can sit on a RAM disk or a
+        // network volume that reports no important figure (#70). The home volume is APFS and reports both.
+        let figures = DriveFolderStore.volumeFigures(at: FileManager.default.homeDirectoryForCurrentUser)
         #expect(figures.important != nil, "the important-usage figure was not read")
         #expect(figures.plain != nil, "the plain figure was not read")
     }
