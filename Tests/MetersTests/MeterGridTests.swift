@@ -7,6 +7,30 @@ import Testing
 
 @MainActor
 struct MeterGridTests {
+    private static func vibes() -> Source {
+        var source = Source(name: "vibes_16", color: .off)
+        source.displayName = "vibes"
+        return source
+    }
+
+    @Test("A lane shows the Source's display name, not the raw name with the icon number (ShowRecorder #1386)")
+    func laneShowsDisplayName() {
+        #expect(MeterGrid.shownName(of: Self.vibes()) == "vibes")
+    }
+
+    @Test("A Source the Mixer gave no name shows a dash")
+    func unnamedLane() {
+        #expect(MeterGrid.shownName(of: .fallback(usbChannel: 3)) == "–")
+    }
+
+    @Test("VoiceOver reads the display name too, on the level meter and on the lane's label")
+    func voiceOverUsesDisplayName() {
+        #expect(MeterGrid.levelLabel(index: 0, source: Self.vibes()) == "Level, USB Channel 1, vibes")
+        #expect(MeterGrid.laneLabel(number: 1, source: Self.vibes()) == "USB Channel 1, vibes")
+        #expect(MeterGrid.levelLabel(index: 0, source: nil) == "Level, USB Channel 1")
+        #expect(MeterGrid.laneLabel(number: 1, source: nil) == "USB Channel 1")
+    }
+
     @Test func meterFractionClampsToTheMinus60To0Scale() {
         #expect(MeterGrid.fraction(forDbfs: -90) == 0)
         #expect(MeterGrid.fraction(forDbfs: -60) == 0)

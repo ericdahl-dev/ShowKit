@@ -231,7 +231,7 @@ private struct LaneMeter: View {
         .onTapGesture { if isClipped { clearClip(index) } }
         .accessibilityElement(children: .ignore)
         // The Source's name too, so a VoiceOver user hears "Level, USB Channel 1, Kick" (#249).
-        .accessibilityLabel(source.map { "Level, USB Channel \(index + 1), \($0.name)" } ?? "Level, USB Channel \(index + 1)")
+        .accessibilityLabel(MeterGrid.levelLabel(index: index, source: source))
         // Coarse on purpose: the zone and any clip, not a dB number that changes every frame.
         .accessibilityValue((armItem.isArmed ? "" : "Not armed. ") + meter.spoken(clipped: isClipped))
         .accessibilityAddTraits(isClipped ? .isButton : [])
@@ -370,7 +370,7 @@ struct SourceLabel: View {
                 .secondaryText()
             if let source {
                 if showsName {
-                    name(source.hasMixerName ? source.name : "–")
+                    name(MeterGrid.shownName(of: source))
                         .font(.caption2.weight(.semibold))
                         .minimumScaleFactor(0.6)
                         .multilineTextAlignment(.center)
@@ -390,7 +390,7 @@ struct SourceLabel: View {
             }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(source.map { "USB Channel \(number), \($0.name)" } ?? "USB Channel \(number)")
+        .accessibilityLabel(MeterGrid.laneLabel(number: number, source: source))
     }
 
     /// One line always: a wrapped "10" would make that lane's meter shorter than the others. With a row size, no shrinking
@@ -471,5 +471,22 @@ extension MixerColor {
         }
     }
     .padding()
+}
+
+extension MeterGrid {
+    /// The name under a lane: the Source's `displayName` (ShowRecorder #1386), or a dash when the Mixer has no name for it.
+    static func shownName(of source: Source) -> String {
+        source.hasMixerName ? source.displayName : "–"
+    }
+
+    /// What VoiceOver says for a level meter: "Level, USB Channel 1, Kick" (#249).
+    static func levelLabel(index: Int, source: Source?) -> String {
+        source.map { "Level, USB Channel \(index + 1), \($0.displayName)" } ?? "Level, USB Channel \(index + 1)"
+    }
+
+    /// What VoiceOver says for a lane's label: "USB Channel 1, Kick".
+    static func laneLabel(number: Int, source: Source?) -> String {
+        source.map { "USB Channel \(number), \($0.displayName)" } ?? "USB Channel \(number)"
+    }
 }
 #endif

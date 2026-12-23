@@ -12,6 +12,8 @@ final class FakeMixerDriver: MixerDriver {
         /// Nil when the Mixer answers; otherwise what every call throws.
         var problem: MixerLinkProblem?
         var names: [Int: String] = [:]
+        /// Whose naming habits the names follow (`Source.displayName`).
+        var family = ChannelNameFamily.other
         var renewals = 0
         /// Every count `sources(usbChannelCount:)` was asked for.
         var sourceReads: [Int] = []
@@ -35,6 +37,7 @@ final class FakeMixerDriver: MixerDriver {
     }
 
     var gainControl: (any GainControl)? { control }
+    var channelNameFamily: ChannelNameFamily { state.withLock { $0.family } }
 
     func identify() async throws(MixerLinkProblem) -> MixerIdentity {
         let (failure, holds) = state.withLock { state in

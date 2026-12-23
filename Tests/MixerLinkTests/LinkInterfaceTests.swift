@@ -152,6 +152,37 @@ struct LinkInterfaceTests {
         #expect(link.status.settingsText { _ in "" } == "Connected to an X Air · FOH (XR18) · USB Ethernet")
     }
 
+    @Test("After a reconnect, a late change from the old connection's binding is ignored: only the current one speaks")
+    @MainActor
+    func oldBindingIsIgnored() async throws {
+        let seen = Seen()
+        let link = MixerLinkController(makeDriver: { endpoint, _ in
+            seen.add(endpoint)
+            return FakeMixerDriver()
+        }, listsInterface: { $0 == "en2" || $0 == "en3" })
+        await link.connect(to: "10.0.0.20", on: Self.usbEthernet, usbChannelCount: 0)
+        // Kept alive here, as a connection still being torn down would keep it.
+        let old = try #require(seen.all.last?.binding)
+        await link.connect(to: "10.0.0.20", on: Self.thunderbolt, usbChannelCount: 0)
+        let current = try #require(seen.all.last?.binding)
+        #expect(old !== current)
+        #expect(link.interfaceName == "en3")
+
+        // The old connection is rebuilt unbound after the reconnect; its hop to the main actor arrives late, and the
+        // Link keeps the network the current connection holds.
+        old.record(nil)
+        let moved = await eventually(0.2) { link.interfaceName != "en3" }
+        #expect(!moved, "the old binding's change never reaches the Link")
+        #expect(link.status.settingsText { _ in "" } == "Connected to an X Air · FOH (XR18) · Thunderbolt Ethernet")
+
+        // The current binding still speaks for it.
+        current.record(nil)
+        #expect(await eventually { link.interfaceName == nil })
+    }
+
+    nonisolated static let thunderbolt = NetworkInterface(name: "en3", kind: .wiredEthernet, address: "10.0.0.3",
+                                                          netmask: "255.255.255.0", label: "Thunderbolt Ethernet")
+
     @Test("A Link told a network the system doesn't list connects unbound, and reports no network")
     @MainActor
     func unlistedInterfaceIsNotReported() async {

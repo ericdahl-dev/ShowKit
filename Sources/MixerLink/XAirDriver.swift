@@ -71,8 +71,12 @@ public final class XAirDriver: MixerDriver {
             sources.append(source)
         }
         linked.withLock { $0 = (targets, sources) }
+        ChannelDisplayNames.apply(to: &sources, family: channelNameFamily)
         return sources
     }
+
+    /// Mixing Station writes an icon number onto the end of an X Air's channel names (ShowRecorder #1386).
+    public var channelNameFamily: ChannelNameFamily { .xAir }
 
     /// The USB routing, or nil when the Mixer doesn't answer it (older firmware). Stops at the first unanswered query.
     private func readTargets() async -> [XAirRouting.Target?]? {

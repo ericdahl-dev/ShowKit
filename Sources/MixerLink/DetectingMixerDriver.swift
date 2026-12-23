@@ -147,6 +147,11 @@ public final class DetectingMixerDriver: MixerDriver {
             .capabilities(for: identity)
     }
 
+    /// The found Mixer's family's way with names; the same as every other family's until one is found.
+    public var channelNameFamily: ChannelNameFamily {
+        chosen.withLock { $0?.driver }?.channelNameFamily ?? .other
+    }
+
     /// The found Mixer's gain control, when its driver has one.
     public var gainControl: (any GainControl)? {
         chosen.withLock { $0?.driver }?.gainControl

@@ -63,11 +63,18 @@ public final class MixerLinkController {
     /// The network interface the Link's connection is held to ("en2"), while it is up (#92): nil when it wasn't given
     /// one, or when the system doesn't list it and the connection went unbound. Never a network the connection isn't on.
     /// Observed: a rebuild that drops the network, or takes it back, redraws what shows it (#99 N4).
+    ///
+    /// It can trail the binding by one main-actor hop: a rebuild records its network in the binding from whichever thread
+    /// builds it, and this changes only once that news reaches the main actor. Until then it names the network the
+    /// connection was held to before the rebuild.
     public var interfaceName: String? { identity != nil ? boundInterfaceName : nil }
     /// What the binding last recorded, kept here so views observe it.
     private var boundInterfaceName: String?
     @ObservationIgnored private var binding: LinkBinding?
     /// The network the Link was asked to use, with the label Find Mixers gave it (#104); nil for a typed address.
+    ///
+    /// Kept by name only: another adapter plugged in later under the same interface name ("en2") keeps the label Find
+    /// Mixers recorded for the first one, until the next connect.
     @ObservationIgnored private var requestedInterface: NetworkInterface?
 
     /// The path the status names: the requested network while the connection is held to it, else none (#104).
@@ -328,7 +335,11 @@ public final class MixerLinkController {
         }
         if let color = change.color { source.color = color }
         if let routedFrom = change.routedFrom { source.routedFrom = routedFrom }
-        sources[change.usbChannel - 1] = source
+        var updated = sources
+        updated[change.usbChannel - 1] = source
+        // One channel's new name can change how the others show (a clash starts or ends), so every display name is decided again.
+        ChannelDisplayNames.apply(to: &updated, family: driver?.channelNameFamily ?? .other)
+        sources = updated
     }
 
     /// One Source per USB Channel: named by the driver as far as the Mixer's capabilities allow,
@@ -341,6 +352,8 @@ public final class MixerLinkController {
         if sources.count < usbChannelCount {
             sources += (sources.count + 1...usbChannelCount).map { Source.fallback(usbChannel: $0) }
         }
+        // The USB Channels the Mixer can't name are part of the list too: "USB 05" is a final name like any other.
+        ChannelDisplayNames.apply(to: &sources, family: driver.channelNameFamily)
         return sources
     }
 
