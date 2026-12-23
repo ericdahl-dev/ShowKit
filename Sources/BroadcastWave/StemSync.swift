@@ -112,7 +112,8 @@ public final class StemSyncHandle: @unchecked Sendable {
         case .full:
             let full = retrying(calls.full)
             guard full != 0 else { return .synced }
-            return .synced  // MUTATION: a failed full sync no longer falls back to fsync.
+            try check(retrying(calls.plain))
+            return .fellBack(errno: full)
         }
     }
 
