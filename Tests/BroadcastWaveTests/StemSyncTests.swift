@@ -150,6 +150,30 @@ struct StemSyncTests {
         #expect(try StemWriter.readSamples(url: url, frames: 0..<(rate / 2)) == samples)
     }
 
+    @Test("writeSizes after a header write that failed partway covers the whole file, and writing carries on (#123)", arguments: rates)
+    func writeSizesAfterFailedHeaderWrite(rate: Int) throws {
+        struct Dead: Error {}
+        let frames = rate / 4
+        // The first append stays plain RIFF; the second crosses the threshold and is promoted to RF64.
+        let (url, writer, _) = try writer(
+            "failed-\(rate).wav", rate: rate, rf64Threshold: UInt64(StemWriter.dataStart + frames * StemWriter.bytesPerSample - 7))
+        let samples = Self.samples(2 * frames)
+        try Array(samples.prefix(frames)).withUnsafeBufferPointer { try writer.append($0) }
+        // The promotion's flush fails after it wrote the head at offset 0: the position is left inside the header.
+        writer.flush = { _ in throw Dead() }
+        #expect(throws: Dead.self) { try Array(samples.dropFirst(frames)).withUnsafeBufferPointer { try writer.append($0) } }
+        writer.flush = { _ in }
+
+        try writer.writeSizes()
+
+        let bytes = try Self.bytes(url)
+        #expect(bytes.count == StemWriter.dataStart + frames * StemWriter.bytesPerSample)
+        #expect(Self.uint32(bytes, at: 4) == UInt64(bytes.count - 8), "the RIFF size covers the whole file")
+        try Array(samples.dropFirst(frames)).withUnsafeBufferPointer { try writer.append($0) }
+        try writer.finalize()
+        #expect(try StemWriter.readSamples(url: url, frames: 0..<(2 * frames)) == samples)
+    }
+
     @Test("A finalized Stem hands out no sync handle")
     func noHandleAfterFinalize() throws {
         let (_, writer, _) = try writer("closed.wav", rate: 48_000)

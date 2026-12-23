@@ -241,8 +241,9 @@ public final class StemWriter: StemSink {
     /// has finished after this call (`syncHandle()`). `committedFrameCount` doesn't move. Writing carries on at the end.
     @discardableResult
     public func writeSizes() throws -> UInt64 {
-        let end = try handle.offset()
         let frames = frameCount
+        // Not the file position: a header write that threw can leave it inside the header (#878, #123).
+        let end = UInt64(Self.dataStart) + frames * UInt64(bytesPerFrame)
         try writeSizes(dataBytes: frames * UInt64(bytesPerFrame), riffEnd: end)
         try handle.seek(toOffset: end)
         return frames
