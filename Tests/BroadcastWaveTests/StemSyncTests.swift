@@ -309,16 +309,21 @@ struct StemSyncTests {
             finished.signal()
         }
         let block = Self.samples(rate / 50 * 2)
+        // A fixed second of audio, then a bounded wait for a sync: on macOS F_FULLFSYNC under constant writes is slow, and
+        // writing until a few syncs had finished filled the CI runner's disk.
         var frames = 0
-        while frames < rate || syncs.count < 3 {
+        while frames < rate {
             try block.withUnsafeBufferPointer { try writer.append($0) }
             frames += rate / 50
             if frames % (rate / 10) == 0 { try writer.writeSizes() }
         }
+        let deadline = Date().addingTimeInterval(5)
+        while syncs.count == 0 && Date() < deadline { Thread.sleep(forTimeInterval: 0.01) }
         stop.note()
         finished.wait()
         try writer.finalize()
 
+        #expect(syncs.count > 0)
         #expect(failures.count == 0)
         let stem = try StemFile.inspect(url)
         #expect(stem.frameCount == UInt64(frames))
