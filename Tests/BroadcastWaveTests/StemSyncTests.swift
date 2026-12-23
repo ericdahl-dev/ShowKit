@@ -292,7 +292,8 @@ struct StemSyncTests {
         try writer.finalize()
     }
 
-    @Test("A handle syncs from another thread while the writer keeps writing, and the Stem ends whole", arguments: rates)
+    @Test("A handle syncs from another thread while the writer keeps writing, and the Stem ends whole",
+          .serialized, arguments: rates)
     func syncWhileWriting(rate: Int) throws {
         let (url, writer, _) = try writer("busy-\(rate).wav", rate: rate, channels: 2)
         let handle = try #require(try writer.syncHandle())
@@ -309,8 +310,8 @@ struct StemSyncTests {
             finished.signal()
         }
         let block = Self.samples(rate / 50 * 2)
-        // A fixed second of audio, then a bounded wait for a sync: on macOS F_FULLFSYNC under constant writes is slow, and
-        // writing until a few syncs had finished filled the CI runner's disk.
+        // A fixed second of audio, then bounded waits, one rate at a time: on macOS F_FULLFSYNC under constant writes can
+        // stall, and writing until a few syncs had finished filled the CI runner's disk.
         var frames = 0
         while frames < rate {
             try block.withUnsafeBufferPointer { try writer.append($0) }
@@ -320,7 +321,7 @@ struct StemSyncTests {
         let deadline = Date().addingTimeInterval(5)
         while syncs.count == 0 && Date() < deadline { Thread.sleep(forTimeInterval: 0.01) }
         stop.note()
-        finished.wait()
+        #expect(finished.wait(timeout: .now() + 10) == .success)
         try writer.finalize()
 
         #expect(syncs.count > 0)
