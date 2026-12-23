@@ -231,11 +231,36 @@ public final class StemWriter: StemSink {
     /// Rewrites the chunk sizes to cover every sample appended so far and flushes to disk.
     /// If the app dies later, the file still plays up to this point.
     public func commitHeader() throws {
-        let end = try handle.offset()
-        try writeSizes(dataBytes: frameCount * UInt64(bytesPerFrame), riffEnd: end)
+        let frames = try writeSizes()
         try flush(handle)
-        committedFrameCount = frameCount
+        committedFrameCount = frames
+    }
+
+    /// Rewrites the chunk sizes (RIFF and data, or `ds64` in an RF64 Stem) to cover every frame appended so far, without
+    /// flushing, and returns that frame count (ShowRecorder #602). The sizes are on the disk only once a sync of this file
+    /// has finished after this call (`syncHandle()`). `committedFrameCount` doesn't move. Writing carries on at the end.
+    @discardableResult
+    public func writeSizes() throws -> UInt64 {
+        let end = try handle.offset()
+        let frames = frameCount
+        try writeSizes(dataBytes: frames * UInt64(bytesPerFrame), riffEnd: end)
         try handle.seek(toOffset: end)
+        return frames
+    }
+
+    /// How a sync handle reaches the disk: the real system calls, or a test's. Read when a handle is made.
+    var syncCalls: StemSyncCalls = .system
+
+    /// Whether `finalize` has closed the file.
+    private var isClosed = false
+
+    /// A handle that syncs this Stem from another thread (ShowRecorder #602). It holds its own `dup()` of the file's
+    /// descriptor, so it still syncs after `finalize` closes the file; whoever takes it closes it. Nil once the file is
+    /// closed. Take it on the writer's thread, before finalize. The handle may then sync from another thread, but
+    /// `close()` must not race a sync on the same handle.
+    public func syncHandle() throws -> StemSyncHandle? {
+        guard !isClosed else { return nil }
+        return try StemSyncHandle(duplicating: handle.fileDescriptor, calls: syncCalls)
     }
 
     /// Writes the final chunk sizes and closes the file.
@@ -253,9 +278,11 @@ public final class StemWriter: StemSink {
         // seconds and the header that says how long the Stem is, with no Gap recorded (#602).
         do { try flush(handle) } catch {
             // The disk didn't take it: the error goes to the caller (the Copy fails), and the file is still closed.
+            isClosed = true
             try? handle.close()
             throw error
         }
+        isClosed = true
         try handle.close()
     }
 
@@ -412,8 +439,24 @@ public protocol StemSink: AnyObject {
     var frameCount: UInt64 { get }
     func append(_ samples: UnsafeBufferPointer<Float>) throws
     func commitHeader() throws
+    /// Writes the sizes covering the frames in the file, without flushing, and returns those frames (ShowRecorder #602).
+    /// A sink backed by a file must forward it.
+    @discardableResult func writeSizes() throws -> UInt64
+    /// A handle that syncs the file from another thread, or nil when there is no file to sync (ShowRecorder #602). A sink
+    /// backed by a file must forward it.
+    func syncHandle() throws -> StemSyncHandle?
     func finalize() throws
     @discardableResult func setMarkers(_ markers: [StemMarker]) throws -> Int
+}
+
+/// Defaults for a sink with no file, such as a test fake or one that discards. A sink backed by a file (ShowRecorder's
+/// `StandInSink`, `StereoPair`'s lanes) must forward `writeSizes()` and `syncHandle()`, or its Stem is never covered or
+/// synced.
+extension StemSink {
+    /// No file: nothing is covered on disk, so 0, and nothing is written.
+    @discardableResult public func writeSizes() throws -> UInt64 { 0 }
+    /// No file: nothing to sync.
+    public func syncHandle() throws -> StemSyncHandle? { nil }
 }
 
 /// A named point in a Stem, in samples from the start of the Take.
