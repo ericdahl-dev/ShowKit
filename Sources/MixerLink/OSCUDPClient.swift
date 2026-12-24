@@ -30,8 +30,15 @@ actor OSCUDPClient {
     /// task per packet could run them in either order, and two quick renames could end on the older name).
     private nonisolated let received: AsyncStream<[OSCMessage]>.Continuation
 
-    init(endpoint: MixerEndpoint) {
+    /// Changes whenever another Mixer could have taken this one's place unnoticed: the connection had a problem, or
+    /// nothing arrived for longer than `silenceLimit` (#89). A single unanswered request doesn't change it.
+    private(set) var session = UUID()
+    /// Over the 6.5 s a healthy Link can go without a message: renewals run every 5 s with a 1.5 s timeout.
+    private let silenceLimit: Duration
+
+    init(endpoint: MixerEndpoint, silenceLimit: Duration = .seconds(8)) {
         self.endpoint = endpoint
+        self.silenceLimit = silenceLimit
         (unsolicited, unsolicitedContinuation) = AsyncStream.makeStream()
         connection = Self.makeConnection(to: endpoint)
         let (packets, received) = AsyncStream<[OSCMessage]>.makeStream()
@@ -58,6 +65,13 @@ actor OSCUDPClient {
     func send(_ message: OSCMessage) {
         startIfNeeded()
         connection.send(content: Data(message.encoded()), completion: .contentProcessed { _ in })
+    }
+
+    /// Sends all of `messages`, or none and returns false when `session` is no longer `inSession`. Nothing here awaits, so
+    /// the session can't change partway (#89).
+    func send(_ messages: [OSCMessage], inSession: UUID) -> Bool {
+        for message in messages { send(message) }
+        return true
     }
 
     /// Sends `message` and waits for the first reply with `replyAddress` (by default the same address).

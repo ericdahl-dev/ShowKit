@@ -62,5 +62,21 @@ struct OSCUDPClientRecoveryTests {
         #expect(ContinuousClock.now - started < .seconds(8), "the request ended on the receive error, not its 30 s timeout")
         #expect(result == .failure(.noReply(host: "127.0.0.1")))
     }
+
+    @Test("A receive error changes the session, and a batch for the old one sends nothing (#89)")
+    func receiveErrorChangesSession() async throws {
+        let mixer = try await FakeXAirMixer()
+        let client = try client(for: mixer)
+        _ = try await client.request(OSCMessage("/xinfo"), timeout: Loopback.replyTimeout)
+        let old = await client.session
+
+        await client.receiveFailed()
+
+        #expect(await client.session != old)
+        #expect(await client.send([OSCMessage("/routing/usb/05/src", [.int(36)])], inSession: old) == false)
+        // The fake answers in order, so once /xinfo is back any write has been taken.
+        _ = try await client.request(OSCMessage("/xinfo"), timeout: Loopback.replyTimeout)
+        #expect(mixer.writes.isEmpty)
+    }
 }
 #endif

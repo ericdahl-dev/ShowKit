@@ -47,6 +47,23 @@ public struct MixerIdentity: Equatable, Sendable {
     }
 }
 
+/// One unbroken connection to the Mixer that answered as `identity` (#89). Another connection never equals it, even to a
+/// Mixer with the same name, or to the same Mixer after a reconnect.
+public struct MixerConnection: Equatable, Sendable {
+    public let identity: MixerIdentity
+    let session: UUID
+
+    /// A connection no driver has, for an app's tests: every real Mixer refuses a write on it.
+    public init(identity: MixerIdentity) {
+        self.init(identity: identity, session: UUID())
+    }
+
+    init(identity: MixerIdentity, session: UUID) {
+        self.identity = identity
+        self.session = session
+    }
+}
+
 /// What one Mixer model can do over USB, as its driver knows it.
 public struct MixerCapabilities: Equatable, Sendable {
     /// USB Channels the Mixer sends to the recorder. Nil when the model sends no multichannel USB
