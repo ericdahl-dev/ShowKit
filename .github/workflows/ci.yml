@@ -37,6 +37,12 @@ jobs:
           xcodebuild -version
           swift --version
 
+      # TEMPORARY (#131), removed before this PR is ready: the race test under Thread Sanitizer. Optimized, because the
+      # unfixed code crashes a debug build before the sanitizer can report.
+      - name: Race test under Thread Sanitizer
+        if: matrix.configuration == 'release'
+        run: swift test -c release --sanitize=thread --scratch-path .build-tsan --filter countReadWhileAppending
+
       # Until the shared modules move in (#3) the repo holds no package, and there is nothing to test.
       - name: Package tests
         run: |
