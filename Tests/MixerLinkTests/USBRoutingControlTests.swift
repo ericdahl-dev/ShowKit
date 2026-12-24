@@ -1,6 +1,6 @@
 #if canImport(Network)
 import Foundation
-import MixerLink
+@testable import MixerLink
 import OSC
 import Testing
 
@@ -63,17 +63,17 @@ struct USBRoutingControlTests {
         let mixer = try await FakeXAirMixer(Self.xAirState(mainMix))
         let driver = Self.xAir(mixer)
 
-        let before = try await driver.usbRouting()
+        let (before, connection) = try await driver.readUSBRouting()
         let change = try #require(USBSendRouting.xAir(.standard(lastTwo: .inputs)).changes(from: before))
-        let unconfirmed = try await driver.setUSBRouting(change)
+        let unconfirmed = try await driver.setUSBRouting(change, on: connection)
 
-        #expect(unconfirmed.isEmpty)
+        #expect(unconfirmed?.isEmpty == true)
         #expect(Self.writes(mixer).prefix(4) == ["/routing/usb/01/src=0", "/routing/usb/01/pos=0", "/routing/usb/02/src=1", "/routing/usb/02/pos=0"])
         #expect(Self.writes(mixer).count == 36)
         #expect(try await driver.usbRouting() == .xAir(.standard(lastTwo: .inputs)))
 
         let undo = try #require(before.changes(from: try await driver.usbRouting()))
-        #expect(try await driver.setUSBRouting(undo).isEmpty)
+        #expect(try await driver.setUSBRouting(undo, on: connection)?.isEmpty == true)
         #expect(try await driver.usbRouting() == before)
     }
 
@@ -83,7 +83,7 @@ struct USBRoutingControlTests {
         mixer.update { $0.ignoredSets = ["/routing/usb/03/src"] }
         let driver = Self.xAir(mixer)
 
-        let unconfirmed = try await driver.setUSBRouting(.xAir(.standard(lastTwo: .inputs)))
+        let unconfirmed = try await driver.setUSBRouting(.xAir(.standard(lastTwo: .inputs)), on: driver.readUSBRouting().connection)
 
         guard case .xAir(let off) = unconfirmed else { Issue.record("not an X Air routing"); return }
         #expect(off.sends == [3: .init(source: 2, tap: 0)])
@@ -92,7 +92,9 @@ struct USBRoutingControlTests {
     @Test("X Air: an X32 routing is refused and nothing is written")
     func xAirRefusesX32() async throws {
         let mixer = try await FakeXAirMixer(Self.xAirState((0..<18).map { [Int32($0), 0] }))
-        await #expect(throws: MixerLinkProblem.self) { try await Self.xAir(mixer).setUSBRouting(.x32(.standard())) }
+        let driver = Self.xAir(mixer)
+        let connection = try await driver.readUSBRouting().connection
+        await #expect(throws: MixerLinkProblem.self) { try await driver.setUSBRouting(.x32(.standard()), on: connection) }
         #expect(mixer.writes.isEmpty)
     }
 
@@ -121,15 +123,15 @@ struct USBRoutingControlTests {
         let mixer = try await FakeXAirMixer(state)
         let driver = Self.x32(mixer)
 
-        let before = try await driver.usbRouting()
+        let (before, connection) = try await driver.readUSBRouting()
         let change = try #require(USBSendRouting.x32(.standard()).changes(from: before))
-        #expect(try await driver.setUSBRouting(change).isEmpty)
+        #expect(try await driver.setUSBRouting(change, on: connection)?.isEmpty == true)
         #expect(Self.writes(mixer) == ["/config/routing/CARD/1-8=0", "/config/routing/CARD/9-16=1",
                                        "/config/routing/CARD/17-24=2", "/config/routing/CARD/25-32=3"])
         #expect(try await driver.usbRouting() == .x32(.standard()))
 
         let undo = try #require(before.changes(from: try await driver.usbRouting()))
-        #expect(try await driver.setUSBRouting(undo).isEmpty)
+        #expect(try await driver.setUSBRouting(undo, on: connection)?.isEmpty == true)
         #expect(try await driver.usbRouting() == before)
     }
 
@@ -158,7 +160,9 @@ struct USBRoutingControlTests {
         state.ignoredSets = ["/config/userrout/out/02"]
         let mixer = try await FakeXAirMixer(state)
 
-        let unconfirmed = try await Self.x32(mixer).setUSBRouting(.x32(X32CardRouting(userOuts: [1: 1, 2: 2])))
+        let driver = Self.x32(mixer)
+
+        let unconfirmed = try await driver.setUSBRouting(.x32(X32CardRouting(userOuts: [1: 1, 2: 2])), on: driver.readUSBRouting().connection)
 
         #expect(unconfirmed == .x32(X32CardRouting(userOuts: [2: 2])))
         #expect(mixer.queries.contains("/config/userrout/out/02"), "read back though no card block carries it")
@@ -169,8 +173,122 @@ struct USBRoutingControlTests {
         let mixer = try await FakeXAirMixer(Self.xAirState((0..<18).map { [Int32(36 + $0 % 2), 0] }))
         let driver = DetectingMixerDriver(host: "127.0.0.1", ports: [mixer.port], timeout: Loopback.replyTimeout)
 
-        #expect(try await driver.setUSBRouting(.xAir(.standard(lastTwo: .inputs))).isEmpty)
-        #expect(try await driver.usbRouting() == .xAir(.standard(lastTwo: .inputs)))
+        let connection = try await driver.readUSBRouting().connection
+        #expect(try await driver.setUSBRouting(.xAir(.standard(lastTwo: .inputs)), on: connection)?.isEmpty == true)
+        #expect(try await driver.readUSBRouting().routing == .xAir(.standard(lastTwo: .inputs)))
+    }
+}
+
+/// A routing is written only on the connection it was read on (#89). Before each "nothing was written", the fake answers
+/// a query on the writing driver's own connection: it takes packets in order, so a write still in flight is counted.
+@Suite("USB routing: never written to another Mixer")
+struct USBRoutingConnectionTests {
+    static let change = USBSendRouting.xAir(XAirUSBRouting(sends: [5: .init(source: 36, tap: 10)]))
+
+    /// Desks made from this share their name, model, firmware and routing.
+    static let xAirState = USBRoutingControlTests.xAirState((0..<18).map { [Int32($0), 0] })
+
+    @Test("A routing read from one desk isn't written to another with the same name and model")
+    func sameNameSameModel() async throws {
+        let a = try await FakeXAirMixer(Self.xAirState)
+        let b = try await FakeXAirMixer(Self.xAirState)
+        let connection = try await USBRoutingControlTests.xAir(a).readUSBRouting().connection
+        let driver = USBRoutingControlTests.xAir(b)
+
+        #expect(try await driver.setUSBRouting(Self.change, on: connection) == nil)
+
+        _ = try await driver.identify()
+        #expect(b.writes.isEmpty)
+    }
+
+    @MainActor
+    @Test("The Link going from desk A to B and back to A refuses a write for A's first connection")
+    func aToBToA() async throws {
+        let a = try await FakeXAirMixer(Self.xAirState)
+        let b = try await FakeXAirMixer(Self.xAirState)
+        let link = MixerLinkController(timeout: Loopback.mixedTimeout, renewEvery: .milliseconds(100))
+        func control(linkedTo mixer: FakeXAirMixer) async throws -> any USBRoutingControl {
+            await link.connect(to: "127.0.0.1:\(mixer.port)", usbChannelCount: 1)
+            #expect(await eventually(30) { link.gainControl != nil }, "\(link.status)")
+            return try #require(link.gainControl as? any USBRoutingControl)
+        }
+
+        let first = try await control(linkedTo: a).readUSBRouting().connection
+        let onB = try await control(linkedTo: b)
+        let again = try await control(linkedTo: a)
+        #expect(try await again.setUSBRouting(Self.change, on: first) == nil)
+
+        _ = try await onB.readUSBRouting()
+        _ = try await again.readUSBRouting()
+        #expect(a.writes.isEmpty)
+        #expect(b.writes.isEmpty)
+    }
+
+    @Test("X Air: a desk that answers with another name, with no reply missed, isn't written to")
+    func xAirRenamed() async throws {
+        let mixer = try await FakeXAirMixer(Self.xAirState)
+        let driver = USBRoutingControlTests.xAir(mixer)
+        let connection = try await driver.readUSBRouting().connection
+        mixer.update { $0.networkName = "Monitors" }
+
+        #expect(try await driver.setUSBRouting(Self.change, on: connection) == nil)
+
+        _ = try await driver.identify()
+        #expect(mixer.writes.isEmpty)
+    }
+
+    @Test("X32: a desk that answers with another name, with no reply missed, isn't written to")
+    func x32Renamed() async throws {
+        let mixer = try await FakeXAirMixer(.x32())
+        let driver = USBRoutingControlTests.x32(mixer)
+        let connection = try await driver.readUSBRouting().connection
+        mixer.update { $0.networkName = "Monitors" }
+
+        #expect(try await driver.setUSBRouting(.x32(X32CardRouting(cardBlocks: [0: 20])), on: connection) == nil)
+
+        _ = try await driver.identify()
+        #expect(mixer.writes.isEmpty)
+    }
+
+    @Test("After a silence over the limit, a write is refused though its own /xinfo is the first thing answered")
+    func silence() async throws {
+        let mixer = try await FakeXAirMixer(Self.xAirState)
+        let client = OSCUDPClient(endpoint: MixerEndpoint(host: "127.0.0.1", port: mixer.port), silenceLimit: .milliseconds(200))
+        let queries = MixerQueries(client: client, timeout: Loopback.replyTimeout)
+        let connection = try await queries.connection()
+        try await Task.sleep(for: .milliseconds(500))
+
+        #expect(try await queries.send([OSCMessage("/routing/usb/05/src", [.int(36)])], on: connection) == false)
+
+        _ = try await queries.identify()
+        #expect(mixer.writes.isEmpty)
+    }
+
+    @Test("A Mixer that doesn't answer /xinfo at the write isn't written to, and the write throws")
+    func unansweredIdentity() async throws {
+        let mixer = try await FakeXAirMixer(Self.xAirState)
+        let driver = XAirDriver(endpoint: MixerEndpoint(host: "127.0.0.1", port: mixer.port), timeout: Loopback.mixedTimeout)
+        let connection = try await driver.readUSBRouting().connection
+        mixer.update { $0.silentAddresses = ["/xinfo"] }
+
+        await #expect(throws: MixerLinkProblem.noReply(host: "127.0.0.1")) { try await driver.setUSBRouting(Self.change, on: connection) }
+
+        _ = try await driver.usbRouting()
+        #expect(mixer.writes.isEmpty)
+    }
+
+    @Test("One unanswered read-back throws, and Undo on the same connection still works")
+    func undoAfterLostReadBack() async throws {
+        let mixer = try await FakeXAirMixer(Self.xAirState)
+        let driver = XAirDriver(endpoint: MixerEndpoint(host: "127.0.0.1", port: mixer.port), timeout: Loopback.mixedTimeout)
+        let (before, connection) = try await driver.readUSBRouting()
+        mixer.update { $0.silentAddresses = ["/routing/usb/05"] }
+        await #expect(throws: MixerLinkProblem.noReply(host: "127.0.0.1")) { try await driver.setUSBRouting(Self.change, on: connection) }
+        mixer.update { $0.silentAddresses = [] }
+        #expect(try await driver.usbRouting() != before, "the write landed; only its read-back was lost")
+
+        #expect(try await driver.setUSBRouting(before, on: connection)?.isEmpty == true)
+        #expect(try await driver.usbRouting() == before)
     }
 }
 

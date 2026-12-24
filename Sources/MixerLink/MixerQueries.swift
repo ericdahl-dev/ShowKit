@@ -76,5 +76,19 @@ struct MixerQueries: Sendable {
         guard let identity = MixerProbe.xinfoIdentity(reply) else { throw .other("The Mixer's reply was incomplete. Try connecting again.") }
         return identity
     }
+
+    /// The connection as it is now (#89). `/xinfo` first, then the session: its reply can itself end a long silence, which
+    /// changes the session.
+    func connection() async throws(MixerLinkProblem) -> MixerConnection {
+        let identity = try await identify()
+        return MixerConnection(identity: identity, session: await client.session)
+    }
+
+    /// Sends all of `messages` if the Mixer still answers as the one `connection` was made with, on that same connection;
+    /// otherwise sends nothing and returns false (#89).
+    func send(_ messages: [OSCMessage], on connection: MixerConnection) async throws(MixerLinkProblem) -> Bool {
+        guard try await identify() == connection.identity else { return false }
+        return await client.send(messages, inSession: connection.session)
+    }
 }
 #endif

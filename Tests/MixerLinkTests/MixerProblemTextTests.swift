@@ -47,7 +47,7 @@ struct MixerProblemTextTests {
             == "This Mixer's inputs can't be switched to USB from here")
         #expect(await Self.otherText { () async throws(MixerLinkProblem) in try await driver.usbTrims() }
             == "This Mixer's USB trims can't be set from here")
-        #expect(await Self.otherText { () async throws(MixerLinkProblem) in try await driver.usbRouting() }
+        #expect(await Self.otherText { () async throws(MixerLinkProblem) in try await driver.readUSBRouting() }
             == "This Mixer's USB routing can't be read or set from here")
     }
 
