@@ -87,7 +87,8 @@ struct MixerQueries: Sendable {
     /// Sends all of `messages` if the Mixer still answers as the one `connection` was made with, on that same connection;
     /// otherwise sends nothing and returns false (#89).
     func send(_ messages: [OSCMessage], on connection: MixerConnection) async throws(MixerLinkProblem) -> Bool {
-        await client.send(messages, inSession: connection.session)
+        guard try await identify() == connection.identity else { return false }
+        return await client.send(messages, inSession: connection.session)
     }
 }
 #endif
