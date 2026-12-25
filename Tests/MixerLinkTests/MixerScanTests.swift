@@ -215,6 +215,25 @@ struct MixerScanTests {
         #expect(outcome.end == .listened)
     }
 
+    @Test("Nothing found and a network's reads refused with EPERM: the note says replies were blocked, even if another network listened normally")
+    func repliesBlockedNote() {
+        let blocked = NetworkScanOutcome(interfaceName: "en0", end: .listened, readFailures: [EPERM: 3])
+        let listened = NetworkScanOutcome(interfaceName: "en7", end: .listened)
+        let note = "Find Mixers was blocked from reading replies, so it can't tell if a Mixer answered. Enter the Mixer's IP address instead."
+        #expect(ScanReport(found: [], networks: [blocked]).repliesBlockedNote == note)
+        #expect(ScanReport(found: [], networks: [listened, blocked]).repliesBlockedNote == note)
+    }
+
+    @Test("No blocked note when a Mixer was found, when no read failed, or when reads failed with another errno")
+    func noRepliesBlockedNote() {
+        let blocked = NetworkScanOutcome(interfaceName: "en0", end: .listened, readFailures: [EPERM: 3])
+        let listened = NetworkScanOutcome(interfaceName: "en0", end: .listened)
+        let otherErrno = NetworkScanOutcome(interfaceName: "en0", end: .listened, readFailures: [ECONNREFUSED: 3])
+        #expect(ScanReport(found: [FoundMixer(host: "10.0.0.20", identity: Self.foh)], networks: [blocked]).repliesBlockedNote == nil)
+        #expect(ScanReport(found: [], networks: [listened]).repliesBlockedNote == nil)
+        #expect(ScanReport(found: [], networks: [otherErrno]).repliesBlockedNote == nil)
+    }
+
     @Test("scan(_:) is the report's Mixers")
     func scanIsTheReportsMixers() async throws {
         let mixer = try await FakeXAirMixer()

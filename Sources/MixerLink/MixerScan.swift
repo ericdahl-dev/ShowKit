@@ -76,6 +76,14 @@ public struct ScanReport: Equatable, Sendable {
         self.found = found
         self.networks = networks
     }
+
+    /// What Find Mixers shows when it found nothing and the system refused a network's reads with EPERM (#119); nil
+    /// otherwise. The known cause was a missing app entitlement (ShowRecorder #1471), which no setting fixes, and the
+    /// Mixer Link still connected.
+    public var repliesBlockedNote: String? {
+        guard found.isEmpty, networks.contains(where: { $0.readFailures[EPERM] != nil }) else { return nil }
+        return "Find Mixers was blocked from reading replies, so it can't tell if a Mixer answered. Enter the Mixer's IP address instead."
+    }
 }
 
 /// Asks many addresses at once who they are, each family's way, and lists the Mixers that answer (#289, #199, #442).
