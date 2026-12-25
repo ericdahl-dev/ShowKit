@@ -218,4 +218,28 @@ struct ScanPlanTests {
         #expect(try #require(ScanRange.firstNetworkChoice(from: [lo0, en2])).name == "en2")
         #expect(ScanRange.firstNetworkChoice(from: [lo0]) == nil)
     }
+
+    // MARK: The network of a Link's connection, from the device's address on it (#118)
+
+    @Test("The device's address on a connection gives the network Find Mixers would show, with the same label", arguments: [true, false])
+    func networkAtAnAddress(isIOS: Bool) {
+        let facts = [fact("en0", "10.0.0.5", "255.255.255.0", .wifi), fact("en2", "192.168.1.20", "255.255.255.0", .wiredEthernet),
+                     fact("en3", "169.254.7.7", "255.255.0.0", .wiredEthernet)]
+        let shown = ScanPlan.make(from: facts, isIOS: isIOS)
+
+        #expect(ScanPlan.network(at: "10.0.0.5", in: facts, isIOS: isIOS)?.label == "Wi-Fi")
+        for network in shown.networks.map(\.interface) + shown.linkLocalOnly {
+            #expect(ScanPlan.network(at: network.address, in: facts, isIOS: isIOS) == network)
+        }
+    }
+
+    @Test("An address on no interface, on one Find Mixers leaves out, or on two gives no network")
+    func noNetworkAtAnAddress() {
+        let facts = [fact("utun3", "10.8.0.2", "255.255.255.0", .other, flags: [.up, .running, .pointToPoint]),
+                     fact("en0", "10.0.0.5", "255.255.255.0", .wifi), fact("en2", "10.0.0.5", "255.255.255.0", .wiredEthernet)]
+
+        #expect(ScanPlan.network(at: "10.0.0.9", in: facts, isIOS: true) == nil)
+        #expect(ScanPlan.network(at: "10.8.0.2", in: facts, isIOS: true) == nil)
+        #expect(ScanPlan.network(at: "10.0.0.5", in: facts, isIOS: true) == nil, "Wi-Fi or Ethernet: never a guess")
+    }
 }

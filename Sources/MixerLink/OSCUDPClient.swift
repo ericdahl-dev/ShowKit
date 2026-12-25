@@ -148,6 +148,12 @@ actor OSCUDPClient {
         }
     }
 
+    /// The device's own IPv4 address on the connection in use, such as "192.168.1.23": it tells which network the
+    /// connection really went out on, held to one or not (#118). Nil unless the connection is ready.
+    var localAddress: String? {
+        nil
+    }
+
     /// Replaces the connection with a new one to the same Mixer.
     private func rebuild() {
         connection.stateUpdateHandler = nil

@@ -268,6 +268,12 @@ public struct ScanPlan: Equatable, Sendable {
         return (plan, decisions.map { $0 ?? .noRange })
     }
 
+    /// The network Find Mixers makes of the interface with the device's own `address`, with the same kind and label
+    /// (#118). Nil when Find Mixers leaves the interface out (a VPN, cellular), or when two interfaces have that address.
+    static func network(at address: String, in facts: [InterfaceFact], isIOS: Bool) -> NetworkInterface? {
+        nil
+    }
+
     private static func kind(of fact: InterfaceFact) -> NetworkInterface.Kind? {
         switch fact.pathType {
         case .wifi: .wifi
