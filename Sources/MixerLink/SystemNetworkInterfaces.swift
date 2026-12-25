@@ -104,12 +104,27 @@ extension ScanPlan {
     /// Every network the device can search for Mixers now (#92), labeled for this platform: "USB Ethernet" on an
     /// iPhone or iPad, "Ethernet" on a Mac.
     public static func current(_ provider: any NetworkInterfaceProvider = SystemNetworkInterfaces()) async -> ScanPlan {
+        make(from: await provider.interfaceFacts(), isIOS: isIOS)
+    }
+
+    /// The network the device has `address` on now, as `current()` labels it (#118). Its type comes from the monitor
+    /// `LinkInterfaces` keeps running, so the Link can ask on every renewal.
+    static func network(at address: String) async -> NetworkInterface? {
+        await LinkInterfaces.shared.firstPath()
+        let facts = SystemNetworkInterfaces.addressFacts().map { fact in
+            var fact = fact
+            fact.pathType = LinkInterfaces.shared.interface(named: fact.name).map { InterfaceFact.PathType($0.type) }
+            return fact
+        }
+        return network(at: address, in: facts, isIOS: isIOS)
+    }
+
+    private static var isIOS: Bool {
         #if os(iOS)
-        let isIOS = true
+        true
         #else
-        let isIOS = false
+        false
         #endif
-        return make(from: await provider.interfaceFacts(), isIOS: isIOS)
     }
 }
 #endif

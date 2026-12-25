@@ -76,10 +76,23 @@ protocol LinkNetworkReading: Sendable {
     func linkNetwork() async -> NetworkInterface?
 }
 
+extension XAirDriver: LinkNetworkReading {
+    func linkNetwork() async -> NetworkInterface? { await client.linkNetwork() }
+}
+
+extension X32Driver: LinkNetworkReading {
+    func linkNetwork() async -> NetworkInterface? { await client.linkNetwork() }
+}
+
+/// Its OSC connection's, which the reads go over, never the knock's.
+extension WingDriver: LinkNetworkReading {
+    func linkNetwork() async -> NetworkInterface? { await client.linkNetwork() }
+}
+
 extension DetectingMixerDriver: LinkNetworkReading {
     /// The found Mixer's connection's; nil until one has been found.
     func linkNetwork() async -> NetworkInterface? {
-        nil
+        await (foundDriverIfAny as? any LinkNetworkReading)?.linkNetwork()
     }
 }
 

@@ -2,19 +2,20 @@
 import Foundation
 import Observation
 
-/// The network the Mixer Link's connection is held to, as the status names it (ShowKit #104).
+/// The network the Mixer Link's connection is held to, or uses while held to none (#118), as the status names it
+/// (ShowKit #104).
 public struct MixerLinkPath: Equatable, Sendable {
     /// The network as Find Mixers labels it ("Wi-Fi", "USB Ethernet", "Ethernet"), or nil when the status names none:
-    /// a Link held to no network (a typed or remembered address, or one whose network is gone), or to one Find Mixers
-    /// calls "Other network".
+    /// a Link held to no network (a typed or remembered address, or one whose network is gone) until the one it uses is
+    /// read (#118), or one on a network Find Mixers calls "Other network" or leaves out.
     public var networkLabel: String?
 
-    /// The path of a Link held to `interface`, or to none when nil.
+    /// The path of a Link on `interface`, or on none it can name when nil.
     public init(interface: NetworkInterface?) {
         networkLabel = interface.flatMap { $0.kind == .other ? nil : $0.label }
     }
 
-    /// A Link held to no network: the status names none.
+    /// A Link held to no network, and not known to use one: the status names none.
     public static let unbound = MixerLinkPath(interface: nil)
 
     /// Before #104 every Link read as Wi-Fi, whatever its network.
@@ -77,8 +78,15 @@ public final class MixerLinkController {
     /// Mixers recorded for the first one, until the next connect.
     @ObservationIgnored private var requestedInterface: NetworkInterface?
 
-    /// The path the status names: the requested network while the connection is held to it, else none (#104).
+    /// The network a connection held to none uses, as last read from it (#118): for the status only, never for
+    /// `interfaceName`. Forgotten when the Link goes down or its binding changes, since the next connection may be on
+    /// another one.
+    @ObservationIgnored private var usedInterface: NetworkInterface?
+
+    /// The path the status names: the requested network while the connection is held to it (#104), the one it uses while
+    /// it's held to none (#118), else none.
     private var path: MixerLinkPath {
+        guard let boundInterfaceName else { return MixerLinkPath(interface: usedInterface) }
         guard let requestedInterface, boundInterfaceName == requestedInterface.name else { return .unbound }
         return MixerLinkPath(interface: requestedInterface)
     }
@@ -87,7 +95,16 @@ public final class MixerLinkController {
     private func bindingChanged(to interfaceName: String?) {
         guard interfaceName != boundInterfaceName else { return }
         boundInterfaceName = interfaceName
+        usedInterface = nil
         if case .up(let identity, let shown) = status, shown != path { status = .up(identity, path: path) }
+    }
+
+    /// Reads which network the connection uses, for the status of a Link held to none (#118).
+    private func readNetwork(of driver: any MixerDriver) async {
+        let network = await (driver as? any LinkNetworkReading)?.linkNetwork()
+        guard !Task.isCancelled, case .up(let identity, let shown) = status else { return }
+        usedInterface = network
+        if shown != path { status = .up(identity, path: path) }
     }
     @ObservationIgnored private let listsInterface: @Sendable (String) -> Bool
 
@@ -173,6 +190,7 @@ public final class MixerLinkController {
         self.binding = binding
         requestedInterface = interface?.name == endpoint.interfaceName ? interface : nil
         boundInterfaceName = endpoint.interfaceName
+        usedInterface = nil
         binding.onChange { [weak self, weak binding] _ in
             Task { @MainActor in
                 // Only the Link's current binding speaks for it, and only what it holds now: these hops aren't ordered,
@@ -304,11 +322,12 @@ public final class MixerLinkController {
     }
 
     /// One renewal. A Mixer that doesn't answer takes the Link down; one that answers while the Link is
-    /// down brings it back up, with the Sources read again since renames may have been missed.
+    /// down brings it back up, with the Sources read again since renames may have been missed. Either way the network the
+    /// connection uses is read again (#118): the first renewal comes right after connecting.
     private func renew(_ driver: any MixerDriver) async {
         do {
             try await driver.renewLiveUpdates()
-            guard identity == nil else { return }
+            guard identity == nil else { return await readNetwork(of: driver) }
             let identity = try await driver.identify()
             let capabilities = driver.capabilities(for: identity)
             let sources = try await Self.sources(from: driver, capabilities: capabilities, usbChannelCount: wantedUSBChannelCount)
@@ -317,6 +336,7 @@ public final class MixerLinkController {
             self.driver = driver
             self.capabilities = capabilities
             status = .up(identity, path: path)
+            await readNetwork(of: driver)
         } catch {
             guard !Task.isCancelled else { return }
             fail(error)
@@ -362,6 +382,7 @@ public final class MixerLinkController {
         driver = nil
         capabilities = nil
         sources = []
+        usedInterface = nil
         status = .down(problem)
     }
 }

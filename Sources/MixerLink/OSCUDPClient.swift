@@ -151,7 +151,15 @@ actor OSCUDPClient {
     /// The device's own IPv4 address on the connection in use, such as "192.168.1.23": it tells which network the
     /// connection really went out on, held to one or not (#118). Nil unless the connection is ready.
     var localAddress: String? {
-        nil
+        guard !needsRebuild, connection.state == .ready,
+              case .hostPort(.ipv4(let address), _)? = connection.currentPath?.localEndpoint else { return nil }
+        return address.rawValue.map { "\($0)" }.joined(separator: ".")
+    }
+
+    /// The network the connection in use went out on, as Find Mixers labels it (#118).
+    func linkNetwork() async -> NetworkInterface? {
+        guard let localAddress else { return nil }
+        return await ScanPlan.network(at: localAddress)
     }
 
     /// Replaces the connection with a new one to the same Mixer.
