@@ -154,6 +154,43 @@ struct StereoPairTests {
         #expect([lanes.left.frameCount, lanes.right.frameCount] == [1_000, 1_000])
     }
 
+    @Test("After a failed write, finalize drops what the lane ahead still held: the file ends at its last good frame", arguments: rates)
+    func finalizeAfterFailedWrite(rate: Int) throws {
+        final class FailsOnce: StemSink {
+            let stem: StemWriter
+            var failNext = false
+            init(_ stem: StemWriter) { self.stem = stem }
+            var frameCount: UInt64 { stem.frameCount }
+            func append(_ samples: UnsafeBufferPointer<Float>) throws {
+                if failNext {
+                    failNext = false
+                    throw CocoaError(.fileWriteUnknown)
+                }
+                try stem.append(samples)
+            }
+            func commitHeader() throws { try stem.commitHeader() }
+            func finalize() throws { try stem.finalize() }
+            func setMarkers(_ markers: [StemMarker]) throws -> Int { try stem.setMarkers(markers) }
+        }
+        let url = folder.appending(path: "failed-\(rate).wav")
+        let block = rate / 100
+        let file = FailsOnce(try StemWriter(url: url, info: Self.info(rate: rate)))
+        let lanes = StereoPair.lanes(writingTo: file)
+        try Self.left(0..<2 * block).withUnsafeBufferPointer { try lanes.left.append($0) }
+        try Self.right(0..<block).withUnsafeBufferPointer { try lanes.right.append($0) }
+        try Self.left(2 * block..<3 * block).withUnsafeBufferPointer { try lanes.left.append($0) }
+        file.failNext = true
+        #expect(throws: CocoaError.self) {
+            try Self.right(block..<2 * block).withUnsafeBufferPointer { try lanes.right.append($0) }
+        }
+        try lanes.left.finalize()
+        try lanes.right.finalize()
+        let frames = try StemFile.inspect(url).frameCount
+        #expect(frames == UInt64(block))
+        #expect(try StemWriter.readSamples(url: url, frames: 0..<Int(frames)) == StereoStemTests.frames(0..<block))
+        #expect([lanes.left.frameCount, lanes.right.frameCount] == [frames, frames])
+    }
+
     /// Run it with `swift test -c release --sanitize=thread` to see a race itself; a normal run checks the counts the reader sees.
     @Test("Another thread can read a lane's count while the writer appends, and never sees it go down", arguments: rates)
     func countReadWhileAppending(rate: Int) throws {
