@@ -21,6 +21,7 @@ public enum StereoPair {
         var pending: [[Float]] = [[], []]
         private var interleaved: [Float] = []
         private var finalized = false
+        private var writeFailed = false
         /// Each lane's frame count, which other threads read while the writer thread changes `pending` (#131).
         let leftCount = Atomic<UInt64>(0)
         let rightCount = Atomic<UInt64>(0)
@@ -54,15 +55,22 @@ public enum StereoPair {
             }
             pending[0].removeFirst(frames)
             pending[1].removeFirst(frames)
-            try interleaved.withUnsafeBufferPointer { try file.append($0) }
+            do {
+                try interleaved.withUnsafeBufferPointer { try file.append($0) }
+            } catch {
+                writeFailed = true
+                throw error
+            }
         }
 
         /// Closes the file once, whichever lane asks first. A lane that is ahead (a Copy that failed mid-block) keeps its
-        /// audio: the other channel is silence there.
+        /// audio: the other channel is silence there. After a failed write it doesn't: what is pending belongs after the lost
+        /// frames, so it would land at the wrong place (#132).
         func finalize() throws {
             guard !finalized else { return }
             finalized = true
             defer { storeCounts() }
+            if writeFailed { pending = [[], []] }
             let longest = max(pending[0].count, pending[1].count)
             for side in 0..<2 { pending[side] += [Float](repeating: 0, count: longest - pending[side].count) }
             try writeWholeFrames()
