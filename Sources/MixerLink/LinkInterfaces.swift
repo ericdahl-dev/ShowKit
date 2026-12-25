@@ -70,6 +70,32 @@ final class LinkBinding: Sendable {
     }
 }
 
+/// A driver that can tell which of the device's networks its connection uses now (#118).
+protocol LinkNetworkReading: Sendable {
+    /// Nil when it can't be read. Reading it changes nothing about the connection.
+    func linkNetwork() async -> NetworkInterface?
+}
+
+extension XAirDriver: LinkNetworkReading {
+    func linkNetwork() async -> NetworkInterface? { await client.linkNetwork() }
+}
+
+extension X32Driver: LinkNetworkReading {
+    func linkNetwork() async -> NetworkInterface? { await client.linkNetwork() }
+}
+
+/// Its OSC connection's, which the reads go over, never the knock's.
+extension WingDriver: LinkNetworkReading {
+    func linkNetwork() async -> NetworkInterface? { await client.linkNetwork() }
+}
+
+extension DetectingMixerDriver: LinkNetworkReading {
+    /// The found Mixer's connection's; nil until one has been found.
+    func linkNetwork() async -> NetworkInterface? {
+        await (foundDriverIfAny as? any LinkNetworkReading)?.linkNetwork()
+    }
+}
+
 extension MixerEndpoint {
     /// The same Mixer on another of its ports, on the same network (the WING's OSC port, a detection probe).
     public func on(port: UInt16) -> MixerEndpoint {
