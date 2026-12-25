@@ -76,6 +76,8 @@ public struct ScanReport: Equatable, Sendable {
         self.found = found
         self.networks = networks
     }
+
+    public var repliesBlockedNote: String? { nil }
 }
 
 /// Asks many addresses at once who they are, each family's way, and lists the Mixers that answer (#289, #199, #442).
