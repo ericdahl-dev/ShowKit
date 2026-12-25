@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 /// A stereo pair of USB Channels recorded as one interleaved stereo Stem (#1088). The Take writer feeds a Stem per USB
 /// Channel; a pair gives it two lanes, left and right, that it feeds like two mono Stems, and they write the one file. Built
@@ -20,12 +21,23 @@ public enum StereoPair {
         var pending: [[Float]] = [[], []]
         private var interleaved: [Float] = []
         private var finalized = false
+        /// Each lane's frame count, which other threads read while the writer thread changes `pending` (#131).
+        let leftCount = Atomic<UInt64>(0)
+        let rightCount = Atomic<UInt64>(0)
 
         init(file: any StemSink) {
             self.file = file
+            storeCounts()
+        }
+
+        /// The frames in the file plus those each lane holds for the other one. Frames a failed write lost are in neither.
+        private func storeCounts() {
+            leftCount.store(file.frameCount + UInt64(pending[0].count), ordering: .releasing)
+            rightCount.store(file.frameCount + UInt64(pending[1].count), ordering: .releasing)
         }
 
         func append(_ samples: UnsafeBufferPointer<Float>, side: Int) throws {
+            defer { storeCounts() }
             pending[side].append(contentsOf: samples)
             try writeWholeFrames()
         }
@@ -50,6 +62,7 @@ public enum StereoPair {
         func finalize() throws {
             guard !finalized else { return }
             finalized = true
+            defer { storeCounts() }
             let longest = max(pending[0].count, pending[1].count)
             for side in 0..<2 { pending[side] += [Float](repeating: 0, count: longest - pending[side].count) }
             try writeWholeFrames()
@@ -67,8 +80,8 @@ public enum StereoPair {
             self.side = side
         }
 
-        /// The frames in the file plus those this lane holds for the other one.
-        var frameCount: UInt64 { pair.file.frameCount + UInt64(pair.pending[side].count) }
+        /// The frames in the file plus those this lane holds for the other one. Read from any thread.
+        var frameCount: UInt64 { side == 0 ? pair.leftCount.load(ordering: .acquiring) : pair.rightCount.load(ordering: .acquiring) }
 
         func append(_ samples: UnsafeBufferPointer<Float>) throws { try pair.append(samples, side: side) }
         func commitHeader() throws { try pair.file.commitHeader() }
