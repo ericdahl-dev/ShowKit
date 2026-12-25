@@ -150,7 +150,7 @@ struct StereoPairTests {
         try Self.left(0..<300).withUnsafeBufferPointer { try lanes.left.append($0) }
         #expect(throws: CocoaError.self) { try Self.right(0..<200).withUnsafeBufferPointer { try lanes.right.append($0) } }
         #expect([lanes.left.frameCount, lanes.right.frameCount] == [1_100, 1_000])
-        #expect(throws: CocoaError.self) { try lanes.right.finalize() }
+        try lanes.right.finalize()
         #expect([lanes.left.frameCount, lanes.right.frameCount] == [1_000, 1_000])
     }
 
